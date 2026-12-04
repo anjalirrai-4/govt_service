@@ -1,0 +1,22 @@
+# Synthetic test fixtures ONLY — never loaded by production seed, ingestion CLI, or docker compose.
+services:
+  test_service_a:
+    label: Test Service A
+    department: Synthetic Licensing Division A
+    required_slots:
+      - applicant_category
+    pdfs:
+      - pdfs/test_service_a/guide_a.pdf
+    web:
+      - url: https://synthetic-civic.example.test/service-a
+        allow: true
+      - url: https://unapproved-domain.example.net/blocked
+        allow: true
+  test_service_b:
+    label: Test Service B
+    department: Synthetic Revenue Division B
+    required_slots: []
+    pdfs: []
+    web: []
+allowed_domains:
+  - synthetic-civic.example.test
