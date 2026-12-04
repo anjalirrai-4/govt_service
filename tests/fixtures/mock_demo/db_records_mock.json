@@ -1,0 +1,89 @@
+{
+  "trade_licence": {
+    "department": "Trade & Health Licensing Section [DEMO]",
+    "contact": "Counter 11, Ground Floor, Demo Civic Annex (Mon-Fri 10:00-17:00) [DEMO]",
+    "fees": [
+      {
+        "description": "Retail shop or small office (Demo)",
+        "amount_text": "MOCK-FEE-101 (Rs. 250 / year - DEMO)",
+        "source_doc": "mock_trade_licence.pdf",
+        "page": 3
+      },
+      {
+        "description": "Food / restaurant / eatery (Demo)",
+        "amount_text": "MOCK-FEE-102 (Rs. 500 / year - DEMO)",
+        "source_doc": "mock_trade_licence.pdf",
+        "page": 3
+      }
+    ],
+    "links": [
+      {
+        "kind": "form",
+        "title": "Demo Trade Licence Form T-1",
+        "url": "http://host.docker.internal:8090/forms/mock_trade_form.html"
+      },
+      {
+        "kind": "apply",
+        "title": "Demo Trade Licence Portal",
+        "url": "http://host.docker.internal:8090/trade_licence.html"
+      }
+    ]
+  },
+  "birth_certificate": {
+    "department": "Vital Records & Registration Cell [DEMO]",
+    "contact": "Window 21, Demo Civic Bhavan (Mon-Fri 10:00-17:00) [DEMO]",
+    "fees": [
+      {
+        "description": "Birth certificate standard copy (Demo)",
+        "amount_text": "MOCK-FEE-201 (Rs. 20 / copy - DEMO)",
+        "source_doc": "mock_birth_certificate.pdf",
+        "page": 3
+      }
+    ],
+    "links": [
+      {
+        "kind": "apply",
+        "title": "Demo Birth Registration Portal",
+        "url": "http://host.docker.internal:8090/birth_certificate.html"
+      }
+    ]
+  },
+  "death_certificate": {
+    "department": "Vital Records & Registration Cell [DEMO]",
+    "contact": "Window 22, Demo Civic Bhavan (Mon-Fri 10:00-17:00) [DEMO]",
+    "fees": [
+      {
+        "description": "Death certificate standard copy (Demo)",
+        "amount_text": "MOCK-FEE-301 (Rs. 20 / copy - DEMO)",
+        "source_doc": "mock_death_certificate.pdf",
+        "page": 3
+      }
+    ],
+    "links": [
+      {
+        "kind": "apply",
+        "title": "Demo Death Registration Portal",
+        "url": "http://host.docker.internal:8090/death_certificate.html"
+      }
+    ]
+  },
+  "property_tax": {
+    "department": "Revenue & Property Assessment Wing [DEMO]",
+    "contact": "Counter 31, Revenue Block, Demo Civic Office [DEMO]",
+    "fees": [
+      {
+        "description": "Online receipt processing charge (Demo)",
+        "amount_text": "MOCK-FEE-401 (Rs. 15 / receipt - DEMO)",
+        "source_doc": "mock_property_tax.pdf",
+        "page": 3
+      }
+    ],
+    "links": [
+      {
+        "kind": "apply",
+        "title": "Demo Property Tax Payment Portal",
+        "url": "http://host.docker.internal:8090/property_tax.html"
+      }
+    ]
+  }
+}

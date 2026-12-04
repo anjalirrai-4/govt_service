@@ -1,0 +1,40 @@
+# SYNTHETIC DEMO SOURCES FOR LOCAL PRESENTATION ONLY - NOT OFFICIAL MCC DATA
+services:
+  trade_licence:
+    label: Trade licence
+    department: Trade & Health Licensing Section [DEMO]
+    required_slots: ["business_type"]
+    pdfs:
+      - pdfs/trade_licence/mock_trade_licence.pdf
+    web:
+      - url: http://host.docker.internal:8090/trade_licence.html
+        allow: true
+  birth_certificate:
+    label: Birth certificate
+    department: Vital Records & Registration Cell [DEMO]
+    required_slots: []
+    pdfs:
+      - pdfs/birth_certificate/mock_birth_certificate.pdf
+    web:
+      - url: http://host.docker.internal:8090/birth_certificate.html
+        allow: true
+  death_certificate:
+    label: Death certificate
+    department: Vital Records & Registration Cell [DEMO]
+    required_slots: []
+    pdfs:
+      - pdfs/death_certificate/mock_death_certificate.pdf
+    web:
+      - url: http://host.docker.internal:8090/death_certificate.html
+        allow: true
+  property_tax:
+    label: Property tax
+    department: Revenue & Property Assessment Wing [DEMO]
+    required_slots: []
+    pdfs:
+      - pdfs/property_tax/mock_property_tax.pdf
+    web:
+      - url: http://host.docker.internal:8090/property_tax.html
+        allow: true
+allowed_domains:
+  - host.docker.internal
