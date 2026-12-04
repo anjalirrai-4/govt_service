@@ -1,0 +1,43 @@
+# Official MCC & Karnataka eJanMa sources configuration
+services:
+  trade_licence:
+    label: Trade licence
+    department: Mangaluru City Corporation - Health / Trade License Section
+    required_slots: ["business_type"]
+    pdfs:
+      - pdfs/trade_licence/MCC_TRADELICENSE_USER_GUIDE.pdf
+      - pdfs/trade_licence/mcc_trade_licence_summary.pdf
+    web:
+      - url: https://mccportal.in
+        allow: true
+  property_tax:
+    label: Property tax
+    department: Mangaluru City Corporation - Revenue Section (Head Office, Lalbagh)
+    required_slots: []
+    pdfs:
+      - pdfs/property_tax/MCC_PROPERTY_TAX_USER_GUIDE.pdf
+      - pdfs/property_tax/mcc_property_tax_summary.pdf
+    web:
+      - url: https://mccportal.in
+        allow: true
+  birth_certificate:
+    label: Birth certificate
+    department: Mangaluru City Corporation - Health Officer / Registrar of Births and Deaths (eJanMa)
+    required_slots: []
+    pdfs:
+      - pdfs/birth_certificate/mcc_birth_certificate_summary.pdf
+    web:
+      - url: https://ejanma.karnataka.gov.in
+        allow: true
+  death_certificate:
+    label: Death certificate
+    department: Mangaluru City Corporation - Health Officer / Registrar of Births and Deaths (eJanMa)
+    required_slots: []
+    pdfs:
+      - pdfs/death_certificate/mcc_death_certificate_summary.pdf
+    web:
+      - url: https://ejanma.karnataka.gov.in
+        allow: true
+allowed_domains:
+  - mccportal.in
+  - ejanma.karnataka.gov.in
