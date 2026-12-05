@@ -54,6 +54,7 @@ services:
     volumes:
       - ./data:/data
       - chroma_data:/data/chroma
+      - hf_cache:/root/.cache/huggingface
     ports:
       - "${BACKEND_PORT:-8001}:8000"
     healthcheck:
@@ -81,3 +82,4 @@ services:
 volumes:
   pgdata:
   chroma_data:
+  hf_cache:

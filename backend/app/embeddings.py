@@ -38,11 +38,19 @@ class E5Embedder:
                 if self._model is None:
                     from sentence_transformers import SentenceTransformer
 
-                    self._model = SentenceTransformer(
-                        self.model_name,
-                        device="cpu",
-                        model_kwargs={"low_cpu_mem_usage": False},
-                    )
+                    try:
+                        self._model = SentenceTransformer(
+                            self.model_name,
+                            device="cpu",
+                            local_files_only=True,
+                            model_kwargs={"low_cpu_mem_usage": False},
+                        )
+                    except Exception:  # noqa: BLE001
+                        self._model = SentenceTransformer(
+                            self.model_name,
+                            device="cpu",
+                            model_kwargs={"low_cpu_mem_usage": False},
+                        )
         return self._model
 
     def embed_passages(self, texts: list[str]) -> list[list[float]]:
