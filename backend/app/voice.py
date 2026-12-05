@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -115,11 +116,11 @@ def to_speech_text(reply: str, *, reply_type: str, lang: str | None = None) -> t
         lines.append(ln)
 
     spoken = " ".join(lines).strip()
-    if reply_type == "clarify" and len(spoken) > 500:
-        spoken = spoken[:500]
-    elif len(spoken) > 1600:
-        cut = spoken[:1600].rsplit(".", 1)[0]
-        spoken = f"{cut}." if cut else spoken[:1600]
+    if reply_type == "clarify" and len(spoken) > 400:
+        spoken = spoken[:400]
+    elif len(spoken) > 650:
+        cut = spoken[:650].rsplit(".", 1)[0]
+        spoken = f"{cut}." if cut else spoken[:650]
 
     bcp47 = _normalize_bcp47(lang, spoken)
     return spoken, bcp47
@@ -150,7 +151,8 @@ class SarvamVoiceClient:
         self.tts_speaker = tts_speaker
         self.tts_pace = tts_pace
         self.tts_temperature = tts_temperature
-        self._post = http_post or requests.post
+        self._session = requests.Session() if http_post is None else None
+        self._post = http_post or self._session.post  # type: ignore[union-attr]
 
     def transcribe(
         self,
@@ -205,7 +207,7 @@ class SarvamVoiceClient:
                 "pace": self.tts_pace,
                 "temperature": self.tts_temperature,
                 "speech_sample_rate": 24000,
-                "output_audio_codec": "wav",
+                "output_audio_codec": "mp3",
             },
             timeout=30,
         )
@@ -214,7 +216,7 @@ class SarvamVoiceClient:
         audios = body.get("audios") or []
         if not audios:
             raise RuntimeError("Sarvam TTS returned empty audio list")
-        return str(audios[0]), "audio/wav"
+        return str(audios[0]), "audio/mpeg"
 
 
 class GroqSttClient:
@@ -274,8 +276,48 @@ class GroqSttClient:
         )
 
 
+class GroqTtsClient:
+    """Groq Orpheus English neural TTS client (used when Groq Orpheus terms are enabled)."""
+
+    TTS_URL = "https://api.groq.com/openai/v1/audio/speech"
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        model: str = "canopylabs/orpheus-v1-english",
+        voice: str = "autumn",
+        http_post: Callable[..., requests.Response] | None = None,
+    ) -> None:
+        if not api_key:
+            raise ValueError("GROQ_API_KEY must be set for GroqTtsClient")
+        self.api_key = api_key
+        self.model = model
+        self.voice = voice
+        self._session = requests.Session() if http_post is None else None
+        self._post = http_post or self._session.post  # type: ignore[union-attr]
+
+    def synthesize(self, text: str) -> tuple[str, str]:
+        resp = self._post(
+            self.TTS_URL,
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": self.model,
+                "input": text[:1500],
+                "voice": self.voice,
+                "response_format": "wav",
+            },
+            timeout=20,
+        )
+        resp.raise_for_status()
+        return base64.b64encode(resp.content).decode("ascii"), "audio/wav"
+
+
 class VoiceService:
-    """Voice-first STT/TTS orchestrator: Sarvam AI primary -> Groq Whisper / Browser fallback."""
+    """Voice-first STT/TTS orchestrator: Sarvam AI -> Groq Whisper/Orpheus -> Browser."""
 
     def __init__(
         self,
@@ -283,6 +325,7 @@ class VoiceService:
         *,
         sarvam: SarvamVoiceClient | None = None,
         groq: GroqSttClient | None = None,
+        groq_tts: GroqTtsClient | None = None,
     ) -> None:
         self.settings = settings
         self.sarvam = sarvam or (
@@ -302,6 +345,16 @@ class VoiceService:
             if settings.groq_api_key
             else None
         )
+        self.groq_tts = groq_tts or (
+            GroqTtsClient(settings.groq_api_key)
+            if settings.groq_api_key and settings.voice_provider in ("auto", "groq")
+            else None
+        )
+        self._tts_lock = threading.Lock()
+        self._tts_cache: dict[tuple[str, str, str], SpeechSynthesisResult] = {}
+        self._inflight: dict[tuple[str, str, str], threading.Event] = {}
+        self._sarvam_tts_disabled = False
+        self._groq_tts_disabled = False
 
     def transcribe_base64(
         self,
@@ -340,6 +393,89 @@ class VoiceService:
             "No STT provider available. Configure SARVAM_API_KEY or GROQ_API_KEY."
         )
 
+    def _cache_key(self, speech_text: str, bcp47: str) -> tuple[str, str, str]:
+        speaker = self.sarvam.tts_speaker if self.sarvam is not None else "browser"
+        return (speech_text, bcp47, speaker)
+
+    def has_cloud_tts_available(self) -> bool:
+        """Return True if at least one cloud TTS provider is currently active (not tripped)."""
+        sarvam_ok = (
+            self.sarvam is not None
+            and not self._sarvam_tts_disabled
+            and self.settings.voice_provider in ("auto", "sarvam")
+        )
+        groq_ok = (
+            self.groq_tts is not None
+            and not self._groq_tts_disabled
+            and self.settings.voice_provider in ("auto", "groq")
+        )
+        return sarvam_ok or groq_ok
+
+    def get_cached(
+        self,
+        reply: str,
+        *,
+        reply_type: str,
+        language: str | None = None,
+    ) -> SpeechSynthesisResult | None:
+        """Return pre-synthesized TTS audio if already cached, else None."""
+        speech_text, bcp47 = to_speech_text(reply, reply_type=reply_type, lang=language)
+        if not speech_text:
+            return None
+        key = self._cache_key(speech_text, bcp47)
+        with self._tts_lock:
+            return self._tts_cache.get(key)
+
+    def warm_async(
+        self,
+        reply: str,
+        *,
+        reply_type: str,
+        language: str | None = None,
+    ) -> None:
+        """Start background TTS synthesis so subsequent /voice/tts returns quickly."""
+        if not self.has_cloud_tts_available():
+            return
+        threading.Thread(
+            target=self.synthesize,
+            args=(reply,),
+            kwargs={"reply_type": reply_type, "language": language},
+            daemon=True,
+        ).start()
+
+    def _try_cloud_tts(self, speech_text: str, bcp47: str) -> tuple[str, str, str] | None:
+        if (
+            self.sarvam is not None
+            and not self._sarvam_tts_disabled
+            and self.settings.voice_provider in ("auto", "sarvam")
+        ):
+            try:
+                audio_b64, mime = self.sarvam.synthesize(speech_text, language_code=bcp47)
+                return audio_b64, mime, "sarvam"
+            except Exception as exc:  # noqa: BLE001
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (401, 402, 403):
+                    self._sarvam_tts_disabled = True
+                    logger.warning("Sarvam TTS disabled after HTTP %s (check credits/key)", status)
+                else:
+                    logger.warning("Sarvam TTS failed (%s); trying fallback", type(exc).__name__)
+
+        if (
+            self.groq_tts is not None
+            and not self._groq_tts_disabled
+            and bcp47.startswith("en")
+            and self.settings.voice_provider in ("auto", "groq")
+        ):
+            try:
+                audio_b64, mime = self.groq_tts.synthesize(speech_text)
+                return audio_b64, mime, "groq-orpheus"
+            except Exception as exc:  # noqa: BLE001
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (400, 401, 403):
+                    self._groq_tts_disabled = True
+                logger.warning("Groq Orpheus TTS unavailable (%s)", type(exc).__name__)
+        return None
+
     def synthesize(
         self,
         reply: str,
@@ -347,7 +483,7 @@ class VoiceService:
         reply_type: str,
         language: str | None = None,
     ) -> SpeechSynthesisResult:
-        """Build clean spoken summary and synthesize audio via Sarvam Bulbul if configured."""
+        """Build clean spoken summary and synthesize audio via Sarvam/Groq or browser."""
         speech_text, bcp47 = to_speech_text(reply, reply_type=reply_type, lang=language)
         if not speech_text:
             return SpeechSynthesisResult(
@@ -358,23 +494,52 @@ class VoiceService:
                 tts_provider="browser",
             )
 
-        use_sarvam = self.sarvam is not None and self.settings.voice_provider in ("auto", "sarvam")
-        if use_sarvam:
-            assert self.sarvam is not None
+        if self.has_cloud_tts_available():
+            key = self._cache_key(speech_text, bcp47)
+            wait_event: threading.Event | None = None
+            with self._tts_lock:
+                cached = self._tts_cache.get(key)
+                if cached is not None:
+                    return cached
+                existing_evt = self._inflight.get(key)
+                if existing_evt is not None:
+                    wait_event = existing_evt
+                else:
+                    my_evt = threading.Event()
+                    self._inflight[key] = my_evt
+
+            if wait_event is not None:
+                wait_event.wait(timeout=25)
+                with self._tts_lock:
+                    cached = self._tts_cache.get(key)
+                    if cached is not None:
+                        return cached
+
             try:
-                audio_b64, mime = self.sarvam.synthesize(speech_text, language_code=bcp47)
-                return SpeechSynthesisResult(
-                    speech_text=speech_text,
-                    speech_lang=bcp47,
-                    audio_base64=audio_b64,
-                    audio_mime_type=mime,
-                    tts_provider="sarvam",
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Sarvam TTS failed (%s); returning text for browser SpeechSynthesis",
-                    type(exc).__name__,
-                )
+                cloud = self._try_cloud_tts(speech_text, bcp47)
+                if cloud is not None:
+                    audio_b64, mime, provider = cloud
+                    res = SpeechSynthesisResult(
+                        speech_text=speech_text,
+                        speech_lang=bcp47,
+                        audio_base64=audio_b64,
+                        audio_mime_type=mime,
+                        tts_provider=provider,
+                    )
+                    with self._tts_lock:
+                        if len(self._tts_cache) >= 64:
+                            oldest = next(iter(self._tts_cache))
+                            self._tts_cache.pop(oldest, None)
+                        self._tts_cache[key] = res
+                        evt = self._inflight.pop(key, None)
+                        if evt is not None:
+                            evt.set()
+                    return res
+            finally:
+                with self._tts_lock:
+                    evt = self._inflight.pop(key, None)
+                    if evt is not None:
+                        evt.set()
 
         return SpeechSynthesisResult(
             speech_text=speech_text,

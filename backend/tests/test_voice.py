@@ -107,6 +107,12 @@ def test_sarvam_stt_and_tts_happy_path() -> None:
     tts = svc.synthesize("**Trade licence**\n- Bring ID [1]", reply_type="answer", language="en")
     assert tts.tts_provider == "sarvam"
     assert tts.audio_base64 == "UklGRg=="
+    assert tts.audio_mime_type == "audio/mpeg"
+    # Second call hits in-memory TTS cache without extra HTTP calls
+    tts_cached = svc.synthesize(
+        "**Trade licence**\n- Bring ID [1]", reply_type="answer", language="en"
+    )
+    assert tts_cached.audio_base64 == "UklGRg=="
 
 
 def test_voice_endpoints_redact_pii_and_return_speech_text(test_settings: Settings) -> None:
