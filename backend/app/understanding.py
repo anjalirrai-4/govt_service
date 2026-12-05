@@ -57,6 +57,91 @@ Rules:
 - Do not answer the question. Do not include any government facts."""
 
 _GENERIC_AMBIGUOUS_TOKENS = ("certificate", "licence", "license", "permit", "tax", "service")
+_GREETING_TOKENS = {
+    "hi",
+    "hii",
+    "hello",
+    "hey",
+    "hola",
+    "namaste",
+    "namaskara",
+    "ನಮಸ್ಕಾರ",
+}
+
+
+def _try_deterministic_fast_path(
+    session: Session, message: str, catalog: dict[str, dict[str, Any]]
+) -> Understanding | None:
+    """Resolve greetings, exact pending options, or exact service clicks in <1ms without LLM."""
+    clean = message.strip()
+    low = clean.lower()
+    lang = "kn" if re.search(r"[\u0C80-\u0CFF]", clean) else "en"
+
+    # 1. Greetings -> immediate clarify menu
+    stripped_alpha = re.sub(r"[^\w\u0C80-\u0CFF\s]", "", low).strip()
+    if not session.pending and stripped_alpha in _GREETING_TOKENS:
+        opts = [str(v.get("label") or k) for k, v in catalog.items()][:4]
+        q = (
+            "ನಮಸ್ಕಾರ! ನಿಮಗೆ ಯಾವ MCC ಸೇವೆಯ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕು?"
+            if lang == "kn"
+            else "Hello! Which municipal service can I help you with today?"
+        )
+        return Understanding(
+            standalone_query=clean,
+            language=lang,
+            service=None,
+            candidate_services=list(catalog.keys())[:4],
+            confidence=0.2,
+            needs_clarification=True,
+            clarifying_question=q,
+            clarification_options=opts,
+        )
+
+    # 2. Exact pending option resolution ("1", "2", or option text)
+    if session.pending and session.pending.get("options"):
+        opts = [str(o) for o in session.pending["options"]]
+        chosen: str | None = None
+        if clean.isdigit():
+            idx = int(clean) - 1
+            if 0 <= idx < len(opts):
+                chosen = opts[idx]
+        else:
+            for o in opts:
+                if low == o.lower():
+                    chosen = o
+                    break
+        if chosen is not None:
+            matched_key = next(
+                (
+                    k
+                    for k, v in catalog.items()
+                    if str(v.get("label") or k).lower() == chosen.lower()
+                ),
+                None,
+            )
+            if matched_key and not (catalog[matched_key].get("required_slots") or []):
+                return Understanding(
+                    standalone_query=chosen,
+                    language=lang,
+                    service=matched_key,
+                    confidence=1.0,
+                    needs_clarification=False,
+                )
+
+    # 3. Exact service label click (no missing required slots)
+    if not session.pending:
+        for k, v in catalog.items():
+            label = str(v.get("label") or k).lower()
+            if low == label and not (v.get("required_slots") or []):
+                return Understanding(
+                    standalone_query=str(v.get("label") or k),
+                    language=lang,
+                    service=k,
+                    confidence=1.0,
+                    needs_clarification=False,
+                )
+
+    return None
 
 
 def _is_bare_ambiguous(
@@ -96,6 +181,10 @@ def understand(
     window: int,
 ) -> Understanding:
     """Run LLM understanding and apply deterministic R2/R3 code guardrails."""
+    fast = _try_deterministic_fast_path(session, message, catalog)
+    if fast is not None:
+        return fast
+
     prompt = json.dumps(
         {
             "catalog": catalog,
