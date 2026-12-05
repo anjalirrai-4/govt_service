@@ -57,6 +57,8 @@ GEN_SYSTEM = """You write clear, citizen-friendly, on-point answers using ONLY t
   for their scenario instead of dumping unrelated tiers. (Only list all tiers if the question is
   general with no specific scenario.)
 - Avoid duplicate bullets across sources (state the concerned department or link once cleanly).
+- When official portals, websites, or downloadable PDF form links appear in SOURCES, ALWAYS
+  emit `field="forms"` claims citing those sources instead of putting links only in procedure.
 - Every claim must cite its source id(s) in `source_ids`.
 - STRICT GROUNDING: Copy numbers, fees, durations, dates, URLs, and form names EXACTLY as written
   in the cited source. NEVER copy ungrounded numbers from the user's message (like "10 years") into
