@@ -9,7 +9,7 @@ from app.db.seed import seed_from_sources
 from app.embeddings import FakeEmbedder
 from app.ingest.chunking import build_chunks
 from app.ingest.vector_store import VectorStore
-from app.retrieval.hybrid import HybridRetriever, rrf
+from app.retrieval.hybrid import HybridRetriever, _diversify_rag, rrf
 from app.retrieval.keyword import KeywordRetriever
 from app.retrieval.pdf_store import PdfStoreRetriever
 from app.retrieval.structured import StructuredRetriever
@@ -133,3 +133,27 @@ def test_empty_db_returns_no_structured_chunks(tmp_path: Path) -> None:
             ("trade_licence", "Trade licence", None, "[]"),
         )
     assert StructuredRetriever(db).retrieve("trade_licence") == []
+
+
+def test_diversify_rag_skips_toc_and_preserves_summary_doc() -> None:
+    chunks = [
+        Chunk(
+            id="toc1",
+            text="7. PROPERTY TAX RECEIPT..................18",
+            score=0.95,
+            doc="manual.pdf",
+        ),
+        Chunk(id="m1", text="Click next to proceed in web portal.", score=0.92, doc="manual.pdf"),
+        Chunk(id="m2", text="Click login button on portal page.", score=0.91, doc="manual.pdf"),
+        Chunk(id="m3", text="Click download receipt button.", score=0.90, doc="manual.pdf"),
+        Chunk(
+            id="s1",
+            text="Required Documents: Mobile, Door Number, Khata.",
+            score=0.85,
+            doc="summary.pdf",
+        ),
+    ]
+    diversified = _diversify_rag(chunks, limit=3, max_per_doc=2)
+    ids = [c.id for c in diversified]
+    assert "toc1" not in ids
+    assert "s1" in ids

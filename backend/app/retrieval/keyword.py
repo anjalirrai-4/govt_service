@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from rank_bm25 import BM25Plus
 
@@ -31,6 +32,9 @@ class KeywordRetriever:
     def __init__(self, vector_store: VectorStore, embedder: Embedder) -> None:
         self.vector_store = vector_store
         self.embedder = embedder
+        self._index_cache: dict[
+            str, tuple[tuple[int, tuple[str, ...]], list[dict[str, Any]], list[list[str]], BM25Plus]
+        ] = {}
 
     def retrieve(
         self,
@@ -45,13 +49,20 @@ class KeywordRetriever:
         if not records:
             return []
 
-        tokenized_docs = [_tokenize(r["text"]) for r in records]
+        sig = (len(records), tuple(str(r["id"]) for r in records[:5]))
+        cached = self._index_cache.get(service)
+        if cached is not None and cached[0] == sig:
+            records, tokenized_docs, bm25 = cached[1], cached[2], cached[3]
+        else:
+            tokenized_docs = [_tokenize(r["text"]) for r in records]
+            bm25 = BM25Plus(tokenized_docs)
+            self._index_cache[service] = (sig, records, tokenized_docs, bm25)
+
         q_tokens = _tokenize(query)
         if not q_tokens:
             return []
         q_set = set(q_tokens)
 
-        bm25 = BM25Plus(tokenized_docs)
         scores = bm25.get_scores(q_tokens)
         ranked_indices = sorted(
             (
