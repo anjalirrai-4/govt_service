@@ -281,7 +281,7 @@ export function App() {
 
       setLoading(true);
       try {
-        const resp: ChatApiResponse = await sendChat(sessionId, clean);
+        const resp: ChatApiResponse = await sendChat(sessionId, clean, autoSpeak);
         const assistantMsg: ChatMessage = {
           id: `a-${Date.now()}`,
           role: "assistant",
@@ -289,6 +289,10 @@ export function App() {
           type: resp.type,
           options: resp.options,
           sources: resp.sources,
+          speechText: resp.speech_text ?? undefined,
+          speechLang: resp.speech_lang ?? undefined,
+          audioBase64: resp.audio_base64 ?? null,
+          audioMimeType: resp.audio_mime_type ?? null,
         };
         setMessages((prev) => [...prev, assistantMsg]);
         setLiveAnnouncement(strings.newAnswerAnnouncement);

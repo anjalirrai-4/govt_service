@@ -21,6 +21,11 @@ export interface ChatApiResponse {
   service: string | null;
   options: string[];
   sources: SourceRef[];
+  speech_text?: string | null;
+  speech_lang?: string | null;
+  audio_base64?: string | null;
+  audio_mime_type?: string | null;
+  tts_provider?: string | null;
 }
 
 export interface ServiceItem {
@@ -65,10 +70,18 @@ export function fetchServices(): Promise<{ services: ServiceItem[] }> {
   return requestJson("/services");
 }
 
-export function sendChat(sessionId: string, message: string): Promise<ChatApiResponse> {
+export function sendChat(
+  sessionId: string,
+  message: string,
+  includeAudio = false
+): Promise<ChatApiResponse> {
   return requestJson("/chat", {
     method: "POST",
-    body: JSON.stringify({ session_id: sessionId, message }),
+    body: JSON.stringify({
+      session_id: sessionId,
+      message,
+      include_audio: includeAudio,
+    }),
   });
 }
 
