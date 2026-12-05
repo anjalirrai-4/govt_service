@@ -176,7 +176,7 @@ services:
   trade_licence:
     label: Trade licence
     department: Mangaluru City Corporation - Health / Trade License Section
-    required_slots: ["business_type"]
+    required_slots: []
     pdfs:
       - pdfs/trade_licence/MCC_TRADELICENSE_USER_GUIDE.pdf
       - pdfs/trade_licence/mcc_trade_licence_summary.pdf
@@ -386,6 +386,30 @@ def main() -> None:
     ]
 
     fees_rows = [
+        (
+            "property_tax",
+            "Property tax amount (Self-Assessment Scheme - SAS)",
+            "Calculated by MCC SAS software based on property type, built-up area, zone, and building age",
+            "https://www.mccpropertytax.in/WebPortal/",
+            "mcc_property_tax_summary.pdf",
+            2,
+        ),
+        (
+            "property_tax",
+            "Early-payment rebate on annual property tax",
+            "5% rebate if annual property tax is paid in full by April 30",
+            "https://mccportal.in",
+            "mcc_property_tax_summary.pdf",
+            2,
+        ),
+        (
+            "trade_licence",
+            "Trade licence bill amount and taxes",
+            "Calculated automatically by MCC software per MCC protocols based on trade category/type and shop area",
+            "https://mccportal.in",
+            "mcc_trade_licence_summary.pdf",
+            2,
+        ),
         (
             "birth_certificate",
             "Registration within 21 days (RBD Act, 1969)",

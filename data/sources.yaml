@@ -3,7 +3,7 @@ services:
   trade_licence:
     label: Trade licence
     department: Mangaluru City Corporation - Health / Trade License Section
-    required_slots: ["business_type"]
+    required_slots: []
     pdfs:
       - pdfs/trade_licence/MCC_TRADELICENSE_USER_GUIDE.pdf
       - pdfs/trade_licence/mcc_trade_licence_summary.pdf
