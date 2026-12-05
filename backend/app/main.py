@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import threading
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request, status
@@ -15,7 +16,7 @@ from app.config import Settings, get_settings
 from app.db.models import Database, ServiceInfo
 from app.db.seed import seed_from_sources
 from app.embeddings import get_embedder
-from app.engine import handle_turn
+from app.engine import clear_answer_cache, handle_turn
 from app.ingest.cli import run_ingestion
 from app.ingest.scheduler import create_scheduler
 from app.ingest.vector_store import VectorStore
@@ -24,7 +25,7 @@ from app.memory import Session, SessionStore, redact
 from app.ratelimit import SlidingWindowRateLimiter
 from app.render import SourceRef
 from app.retrieval.hybrid import HybridRetriever
-from app.voice import VoiceService
+from app.voice import VoiceService, to_speech_text
 
 
 class HealthResponse(BaseModel):
@@ -40,6 +41,7 @@ class ChatRequest(BaseModel):
 
     session_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=2000)
+    include_audio: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -50,6 +52,11 @@ class ChatResponse(BaseModel):
     service: str | None = None
     options: list[str] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
+    speech_text: str | None = None
+    speech_lang: str | None = None
+    audio_base64: str | None = None
+    audio_mime_type: str | None = None
+    tts_provider: str | None = None
 
 
 class ServicesResponse(BaseModel):
@@ -145,9 +152,35 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         db.init_schema()
         seed_from_sources(db, settings.sources_yaml_path)
-        if settings.embed_provider == "e5":
-            # Warm E5 model on startup so first user request never hits cold-load latency
-            embedder.embed_query("warmup")
+        def _startup_warm() -> None:
+            if settings.embed_provider == "e5":
+                with suppress(Exception):
+                    embedder.embed_query("warmup")
+            if settings.llm_provider != "fake" and vector_store.count() > 0:
+                catalog = _build_catalog(db)
+                for svc_key, info in catalog.items():
+                    label = str(info.get("label") or svc_key)
+                    sid = f"__prewarm_{svc_key}__"
+                    try:
+                        res = handle_turn(
+                            sid,
+                            label,
+                            retriever=retriever,
+                            store=store,
+                            catalog=catalog,
+                            llm=llm,
+                            settings=settings,
+                        )
+                        voice_service.synthesize(res["reply"], reply_type=res["type"])
+                    except Exception:  # noqa: BLE001
+                        pass
+                    finally:
+                        store.delete(sid)
+
+        if settings.embed_provider == "e5" or (
+            settings.llm_provider != "fake" and vector_store.count() > 0
+        ):
+            threading.Thread(target=_startup_warm, daemon=True).start()
         if scheduler is not None:
             scheduler.start()
         try:
@@ -217,6 +250,25 @@ def create_app(
             llm=app.state.llm,
             settings=settings,
         )
+        if body.include_audio:
+            cached_tts = app.state.voice_service.get_cached(
+                result["reply"],
+                reply_type=result["type"],
+            )
+            if cached_tts is not None:
+                result.update(cached_tts.model_dump())
+            elif app.state.voice_service.has_cloud_tts_available():
+                app.state.voice_service.warm_async(
+                    result["reply"],
+                    reply_type=result["type"],
+                )
+            else:
+                sp_text, sp_lang = to_speech_text(
+                    result["reply"], reply_type=result["type"]
+                )
+                result["speech_text"] = sp_text
+                result["speech_lang"] = sp_lang
+                result["tts_provider"] = "browser"
         return ChatResponse.model_validate(result)
 
     @app.post("/voice/chat", response_model=VoiceChatResponse)
@@ -311,12 +363,14 @@ def create_app(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Invalid or missing X-Admin-Key.",
             )
-        return run_ingestion(
+        res = run_ingestion(
             settings,
             db=db,
             vector_store=vector_store,
             embedder=embedder,
         )
+        clear_answer_cache()
+        return res
 
     return app
 
