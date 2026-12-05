@@ -90,7 +90,8 @@ class GroqLLMClient:
             raise ValueError("GROQ_API_KEY must be set for GroqLLMClient")
         self.api_key = api_key
         self.model = model
-        self._post = http_post or requests.post
+        self._session = requests.Session() if http_post is None else None
+        self._post = http_post or self._session.post  # type: ignore[union-attr]
 
     def _chat(self, messages: list[dict[str, str]], *, json_mode: bool = False) -> str:
         payload: dict[str, Any] = {
@@ -128,6 +129,11 @@ class GroqLLMClient:
             try:
                 raw = self._chat(messages, json_mode=True)
                 return schema.model_validate_json(raw)
+            except requests.HTTPError as exc:
+                last_err = exc
+                status = getattr(exc.response, "status_code", None)
+                if status in (401, 403, 429):
+                    break
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
         raise RuntimeError(f"Groq LLM JSON failed: {last_err}")
@@ -582,9 +588,19 @@ def _cached_groq(api_key: str, model: str) -> GroqLLMClient:
 
 
 def get_llm_client(settings: Settings) -> LLMClient:
-    """Return configured LLMClient (Fake, Groq, or Gemini with optional Groq fallback)."""
+    """Return configured LLMClient (Fake, Groq w/ Gemini fallback, or Gemini w/ Groq fallback)."""
     if settings.llm_provider == "groq":
-        return _cached_groq(settings.groq_api_key, settings.groq_model)
+        if settings.groq_api_key:
+            groq = _cached_groq(settings.groq_api_key, settings.groq_model)
+            if settings.gemini_api_key:
+                return FallbackLLMClient(
+                    primary=groq,
+                    fallback=_cached_gemini(settings.gemini_api_key, settings.gemini_model),
+                )
+            return groq
+        if settings.gemini_api_key:
+            return _cached_gemini(settings.gemini_api_key, settings.gemini_model)
+        raise ValueError("GROQ_API_KEY or GEMINI_API_KEY must be set when LLM_PROVIDER=groq")
     if settings.llm_provider == "gemini":
         if settings.gemini_api_key:
             gem = _cached_gemini(settings.gemini_api_key, settings.gemini_model)
