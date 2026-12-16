@@ -9,15 +9,17 @@ export interface PlaybackPayload {
 }
 
 const PREFERRED_VOICE_PATTERNS = [
-  /google\s*uk\s*english\s*female/i,
-  /google\s*us\s*english/i,
-  /neerja/i,
-  /heera/i,
-  /veena/i,
-  /samantha/i,
-  /aria.*natural|natural.*aria/i,
+  /google\s*uk\s*english\s*male/i,
+  /prabhat/i,
+  /andrew/i,
+  /daniel/i,
+  /oliver/i,
+  /rishi/i,
+  /guy/i,
+  /arthur/i,
+  /ryan/i,
+  /male/i,
   /natural|neural|google/i,
-  /female|karen|serena|moira|zira/i,
 ];
 
 function pickCalmVoice(
@@ -118,9 +120,9 @@ export function useSpeechPlayback() {
         sentences.forEach((sentence, idx) => {
           const utt = new SpeechSynthesisUtterance(sentence);
           utt.lang = payload.speechLang || "en-IN";
-          utt.rate = 0.9;
-          utt.pitch = 1.0;
-          utt.volume = 0.95;
+          utt.rate = 0.86;
+          utt.pitch = 0.85;
+          utt.volume = 0.94;
           if (chosen) utt.voice = chosen;
           if (idx === sentences.length - 1) {
             utt.onend = () => {
