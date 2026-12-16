@@ -156,30 +156,8 @@ def create_app(
             if settings.embed_provider == "e5":
                 with suppress(Exception):
                     embedder.embed_query("warmup")
-            if settings.llm_provider != "fake" and vector_store.count() > 0:
-                catalog = _build_catalog(db)
-                for svc_key, info in catalog.items():
-                    label = str(info.get("label") or svc_key)
-                    sid = f"__prewarm_{svc_key}__"
-                    try:
-                        res = handle_turn(
-                            sid,
-                            label,
-                            retriever=retriever,
-                            store=store,
-                            catalog=catalog,
-                            llm=llm,
-                            settings=settings,
-                        )
-                        voice_service.synthesize(res["reply"], reply_type=res["type"])
-                    except Exception:  # noqa: BLE001
-                        pass
-                    finally:
-                        store.delete(sid)
 
-        if settings.embed_provider == "e5" or (
-            settings.llm_provider != "fake" and vector_store.count() > 0
-        ):
+        if settings.embed_provider == "e5":
             threading.Thread(target=_startup_warm, daemon=True).start()
         if scheduler is not None:
             scheduler.start()
@@ -241,15 +219,21 @@ def create_app(
                 detail="Message must not be empty.",
             )
         catalog = _build_catalog(db)
-        result = handle_turn(
-            body.session_id.strip(),
-            msg,
-            retriever=app.state.retriever,
-            store=store,
-            catalog=catalog,
-            llm=app.state.llm,
-            settings=settings,
-        )
+        try:
+            result = handle_turn(
+                body.session_id.strip(),
+                msg,
+                retriever=app.state.retriever,
+                store=store,
+                catalog=catalog,
+                llm=app.state.llm,
+                settings=settings,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Guidance models are temporarily busy. Please try again in a moment.",
+            ) from exc
         if body.include_audio:
             cached_tts = app.state.voice_service.get_cached(
                 result["reply"],
