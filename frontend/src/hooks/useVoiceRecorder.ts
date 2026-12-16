@@ -67,13 +67,33 @@ export function useVoiceRecorder(onAutoStop?: (audio: RecordedAudio) => void) {
   const stopRecording = useCallback((): Promise<RecordedAudio | null> => {
     const rec = recorderRef.current;
     if (!rec || rec.state === "inactive") {
+      setRecording(false);
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
-      stopResolveRef.current = resolve;
-      rec.stop();
+      let settled = false;
+      const done = (audio: RecordedAudio | null) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        stopResolveRef.current = null;
+        resolve(audio);
+      };
+      const fallbackTimer = window.setTimeout(() => {
+        setRecording(false);
+        cleanupMedia();
+        done(null);
+      }, 1500);
+      stopResolveRef.current = done;
+      try {
+        rec.stop();
+      } catch {
+        setRecording(false);
+        cleanupMedia();
+        done(null);
+      }
     });
-  }, []);
+  }, [cleanupMedia]);
 
   const startRecording = useCallback(async () => {
     setMicError(null);

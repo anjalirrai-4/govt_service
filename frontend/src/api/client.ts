@@ -9,6 +9,7 @@ export interface SourceRef {
 }
 
 export type ReplyType =
+  | "chat"
   | "answer"
   | "clarify"
   | "fallback_menu"
@@ -52,18 +53,25 @@ export interface SessionData {
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api";
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!resp.ok) {
-    const detail = await resp.text().catch(() => "");
-    throw new Error(`HTTP ${resp.status}: ${detail || resp.statusText}`);
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+  try {
+    const resp = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!resp.ok) {
+      const detail = await resp.text().catch(() => "");
+      throw new Error(`HTTP ${resp.status}: ${detail || resp.statusText}`);
+    }
+    return (await resp.json()) as T;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
-  return (await resp.json()) as T;
 }
 
 export function fetchServices(): Promise<{ services: ServiceItem[] }> {
