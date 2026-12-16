@@ -150,3 +150,32 @@ def test_voice_endpoints_redact_pii_and_return_speech_text(test_settings: Settin
         )
         assert tts_resp.status_code == 200
         assert "https://" not in tts_resp.json()["speech_text"]
+
+
+def test_sarvam_stt_402_trips_circuit_breaker() -> None:
+    sarvam_calls = 0
+
+    class _Http402Error(Exception):
+        def __init__(self) -> None:
+            self.response = type("_R", (), {"status_code": 402})()
+
+    def failing_sarvam_post(*args: Any, **kwargs: Any) -> Any:
+        nonlocal sarvam_calls
+        sarvam_calls += 1
+        raise _Http402Error()
+
+    def ok_groq_post(*args: Any, **kwargs: Any) -> Any:
+        return _Resp(200, {"text": "Property tax portal link?", "language": "english"})
+
+    svc = VoiceService(
+        Settings(LLM_PROVIDER="fake", EMBED_PROVIDER="fake", VOICE_PROVIDER="auto"),
+        sarvam=SarvamVoiceClient("sarvam-key", http_post=failing_sarvam_post),
+        groq=GroqSttClient("groq-key", http_post=ok_groq_post),
+    )
+    b64 = base64.b64encode(b"RIFFdummy").decode("ascii")
+    r1 = svc.transcribe_base64(b64, mime_type="audio/wav")
+    r2 = svc.transcribe_base64(b64, mime_type="audio/wav")
+    assert r1.provider == "groq-whisper"
+    assert r2.provider == "groq-whisper"
+    # Second call skipped Sarvam immediately after 402
+    assert sarvam_calls == 1

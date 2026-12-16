@@ -180,7 +180,7 @@ class SarvamVoiceClient:
             headers={"api-subscription-key": self.api_key},
             files={"file": (f"query.{ext}", audio_bytes, clean_mime or "audio/webm")},
             data=data,
-            timeout=30,
+            timeout=15,
         )
         resp.raise_for_status()
         body = resp.json()
@@ -235,7 +235,8 @@ class GroqSttClient:
             raise ValueError("GROQ_API_KEY must be set for GroqSttClient")
         self.api_key = api_key
         self.model = model
-        self._post = http_post or requests.post
+        self._session = requests.Session() if http_post is None else None
+        self._post = http_post or self._session.post  # type: ignore[union-attr]
 
     def transcribe(
         self,
@@ -262,7 +263,7 @@ class GroqSttClient:
             headers={"Authorization": f"Bearer {self.api_key}"},
             files={"file": (f"query.{ext}", audio_bytes, clean_mime or "audio/webm")},
             data=data,
-            timeout=30,
+            timeout=15,
         )
         resp.raise_for_status()
         body = resp.json()
@@ -353,6 +354,7 @@ class VoiceService:
         self._tts_lock = threading.Lock()
         self._tts_cache: dict[tuple[str, str, str], SpeechSynthesisResult] = {}
         self._inflight: dict[tuple[str, str, str], threading.Event] = {}
+        self._sarvam_stt_disabled = False
         self._sarvam_tts_disabled = False
         self._groq_tts_disabled = False
 
@@ -376,15 +378,27 @@ class VoiceService:
         if not audio_bytes:
             raise ValueError("Empty audio payload")
 
-        use_sarvam = self.sarvam is not None and self.settings.voice_provider in ("auto", "sarvam")
+        use_sarvam = (
+            self.sarvam is not None
+            and not self._sarvam_stt_disabled
+            and self.settings.voice_provider in ("auto", "sarvam")
+        )
         if use_sarvam:
             assert self.sarvam is not None
             try:
                 return self.sarvam.transcribe(audio_bytes, mime_type=mime_type, language=language)
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Sarvam STT failed (%s); falling back to Groq Whisper", type(exc).__name__
-                )
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (401, 402, 403):
+                    self._sarvam_stt_disabled = True
+                    logger.warning(
+                        "Sarvam STT disabled after HTTP %s; using Groq Whisper", status
+                    )
+                else:
+                    logger.warning(
+                        "Sarvam STT failed (%s); falling back to Groq Whisper",
+                        type(exc).__name__,
+                    )
 
         if self.groq is not None and self.settings.voice_provider in ("auto", "groq", "sarvam"):
             return self.groq.transcribe(audio_bytes, mime_type=mime_type, language=language)
@@ -456,6 +470,8 @@ class VoiceService:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 if status in (401, 402, 403):
                     self._sarvam_tts_disabled = True
+                    if status == 402:
+                        self._sarvam_stt_disabled = True
                     logger.warning("Sarvam TTS disabled after HTTP %s (check credits/key)", status)
                 else:
                     logger.warning("Sarvam TTS failed (%s); trying fallback", type(exc).__name__)
