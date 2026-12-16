@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Sequence
 from typing import Any
 
 from app.config import Settings
-from app.generation import FIELDS, Claim, generate
+from app.generation import FIELDS, Claim, ClaimField, generate
 from app.llm import FallbackLLMClient, GeminiLLMClient, GroqLLMClient, LLMClient
 from app.memory import SessionStore, maybe_summarise, redact
 from app.render import SourceRef, render, translate_if_needed
-from app.retrieval.types import Retriever
+from app.retrieval.types import Chunk, Retriever
 from app.understanding import understand
 from app.verify import URL, verify
 
@@ -25,6 +26,81 @@ def clear_answer_cache() -> None:
     """Invalidate cached grounded replies after ingestion or config changes."""
     with _CACHE_LOCK:
         _ANSWER_CACHE.clear()
+
+
+def _extract_summary_section(chunk: Chunk, header_prefixes: tuple[str, ...]) -> list[str]:
+    """Extract verbatim lines belonging to a numbered section inside a summary PDF chunk."""
+    lines = chunk.text.splitlines()
+    capturing = False
+    collected: list[str] = []
+    for raw in lines:
+        ln = raw.strip()
+        if not ln:
+            continue
+        is_section_hdr = bool(re.match(r"^\d+[A-B]?\.\s+", ln))
+        if is_section_hdr:
+            if any(ln.lower().startswith(p.lower()) for p in header_prefixes):
+                capturing = True
+                continue
+            if capturing:
+                break
+        elif capturing:
+            collected.append(ln.lstrip("- ").strip())
+    return [c for c in collected if c]
+
+
+def _fill_missing_verified_fields(
+    kept: list[Claim],
+    unverified: set[str],
+    partial: set[str],
+    wanted_fields: Sequence[str],
+    chunks: list[Chunk],
+    include_eligibility: bool = True,
+) -> None:
+    """Fill sections missed/dropped by LLM strictly from verified DB/summary chunks in `chunks`."""
+    present = {c.field for c in kept}
+    summary_chunks = [c for c in chunks if "_summary.pdf" in (c.doc or "").lower()]
+
+    db_map: list[tuple[ClaimField, str]] = [
+        ("forms", "db:link:"),
+        ("department", "db:dept:"),
+        ("fees", "db:fee:"),
+    ]
+    for field_name, id_prefix in db_map:
+        if field_name in wanted_fields and field_name not in present:
+            matches = [c for c in chunks if c.id.startswith(id_prefix)]
+            if matches:
+                for m in matches:
+                    kept.append(Claim(field=field_name, text=m.text, source_ids=[m.id]))
+                unverified.discard(field_name)
+                partial.discard(field_name)
+                present.add(field_name)
+
+    pdf_map: list[tuple[ClaimField, tuple[str, ...]]] = [
+        ("eligibility", ("2. eligibility",)),
+        ("documents", ("3. required documents",)),
+        (
+            "procedure",
+            ("4a. how to apply", "4b. how to apply", "3. procedure", "4. procedure"),
+        ),
+        ("fees", ("5. fees", "5. statutory fees", "4. fees", "4. statutory fees")),
+    ]
+    for field_name, prefixes in pdf_map:
+        want = field_name in wanted_fields or (
+            field_name == "eligibility" and include_eligibility
+        )
+        if want and field_name not in present:
+            added = False
+            for sc in summary_chunks:
+                extracted = _extract_summary_section(sc, prefixes)
+                if extracted:
+                    for item in extracted[:8]:
+                        kept.append(Claim(field=field_name, text=item, source_ids=[sc.id]))
+                    added = True
+            if added:
+                unverified.discard(field_name)
+                partial.discard(field_name)
+                present.add(field_name)
 
 
 def _corpus_signature(retriever: Retriever, catalog: dict[str, dict[str, Any]]) -> Any:
@@ -191,31 +267,14 @@ def handle_turn(
                     if u.info_needs
                     else [f for f in FIELDS if f != "eligibility"]
                 )
-                if "forms" in wanted_fields and not any(c.field == "forms" for c in kept):
-                    db_links = [c for c in chunks if c.id.startswith("db:link:")]
-                    if db_links:
-                        for lnk in db_links:
-                            kept.append(Claim(field="forms", text=lnk.text, source_ids=[lnk.id]))
-                        unverified.discard("forms")
-                        partial.discard("forms")
-                if "department" in wanted_fields and not any(
-                    c.field == "department" for c in kept
-                ):
-                    db_depts = [c for c in chunks if c.id.startswith("db:dept:")]
-                    if db_depts:
-                        for dpt in db_depts:
-                            kept.append(
-                                Claim(field="department", text=dpt.text, source_ids=[dpt.id])
-                            )
-                        unverified.discard("department")
-                        partial.discard("department")
-                if "fees" in wanted_fields and not any(c.field == "fees" for c in kept):
-                    db_fees = [c for c in chunks if c.id.startswith("db:fee:")]
-                    if db_fees:
-                        for fch in db_fees:
-                            kept.append(Claim(field="fees", text=fch.text, source_ids=[fch.id]))
-                        unverified.discard("fees")
-                        partial.discard("fees")
+                _fill_missing_verified_fields(
+                    kept,
+                    unverified,
+                    partial,
+                    wanted_fields,
+                    chunks,
+                    include_eligibility=not u.info_needs,
+                )
             if not kept:
                 reply = NOT_FOUND
                 kind = "not_found"

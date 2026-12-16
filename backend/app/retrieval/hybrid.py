@@ -19,10 +19,14 @@ _TOC_DOTS_RE = re.compile(r"[.…]{8,}")
 def _diversify_rag(chunks: list[Chunk], limit: int, max_per_doc: int = 2) -> list[Chunk]:
     """Ensure large multi-page PDFs do not crowd out citizen summary PDFs or web pages."""
     clean = [c for c in chunks if not _TOC_DOTS_RE.search(c.text)] or chunks
+    # Keep citizen summary PDFs near the top so overview sections (Eligibility/Docs/Offline) appear
+    summary_first = [c for c in clean if "_summary.pdf" in (c.doc or "").lower()]
+    others = [c for c in clean if "_summary.pdf" not in (c.doc or "").lower()]
+    ordered = summary_first + others
     selected: list[Chunk] = []
     overflow: list[Chunk] = []
     doc_counts: dict[str, int] = {}
-    for ch in clean:
+    for ch in ordered:
         doc_key = (ch.doc or ch.id).lower()
         cnt = doc_counts.get(doc_key, 0)
         if cnt < max_per_doc:
