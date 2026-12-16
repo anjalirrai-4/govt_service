@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 
@@ -12,7 +13,9 @@ from app.memory import SessionStore, maybe_summarise, redact
 from app.render import SourceRef, render, translate_if_needed
 from app.retrieval.types import Retriever
 from app.understanding import understand
-from app.verify import verify
+from app.verify import URL, verify
+
+_FEE_GUARD_RE = re.compile(r"(?:\bRs\.?\s*\d+|₹\s*\d+)", re.IGNORECASE)
 
 _CACHE_LOCK = threading.Lock()
 _ANSWER_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -127,6 +130,23 @@ def handle_turn(
         options = [str(v["label"]) for v in catalog.values()]
         s.pending = None
         s.clarify_count = 0
+
+    elif not u.needs_retrieval and u.conversational_reply and not u.needs_clarification:
+        conv_text = u.conversational_reply.strip()
+        # Rule R4 guardrail: strip any unverified URL or currency figure slipped into chat reply
+        if URL.search(conv_text) or _FEE_GUARD_RE.search(conv_text):
+            conv_text = (
+                "I'd love to check the exact verified official details for you first. "
+                "Could you confirm which service or question you want me to look up?"
+            )
+        options = list(u.clarification_options)[:4]
+        reply = conv_text
+        if options:
+            s.pending = {"question": reply, "options": options}
+            kind = "clarify"
+        else:
+            s.pending = None
+            kind = "chat"
 
     elif u.service not in catalog or u.confidence < settings.conf_min or u.needs_clarification:
         if s.clarify_count >= settings.max_clarify:

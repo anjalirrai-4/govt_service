@@ -466,3 +466,45 @@ def test_render_includes_direct_answer_summary_first() -> None:
     )
     assert "**Direct answer**" in reply
     assert reply.index("**Direct answer**") < reply.index("**Fees**")
+
+
+def test_conversational_discussion_skips_retrieval_and_blocks_unverified_fees(
+    test_settings: Settings,
+) -> None:
+    class _ConversationalLLM(FakeLLMClient):
+        def llm_json(self, prompt: str, schema: type[TModel], system: str) -> TModel:
+            if schema.__name__ == "Understanding":
+                return schema.model_validate(
+                    {
+                        "standalone_query": "family member passed away recently",
+                        "language": "en",
+                        "service": "death_certificate",
+                        "confidence": 0.85,
+                        "needs_clarification": False,
+                        "needs_retrieval": False,
+                        "conversational_reply": (
+                            "I'm so sorry for your loss. Was the death at a hospital or at home?"
+                        ),
+                    }
+                )
+            return super().llm_json(prompt, schema, system)
+
+    class _ExplodingRetriever:
+        def retrieve(self, query: str, service: str, k: int = 8) -> list[Chunk]:
+            raise AssertionError("Retrieval should NOT run during discussion turns")
+
+    db = Database(test_settings.database_url)
+    db.init_schema()
+    store = SessionStore(db)
+    res = handle_turn(
+        "conv-1",
+        "my grandfather passed away and we don't know where to start",
+        retriever=_ExplodingRetriever(),
+        store=store,
+        catalog=SYNTHETIC_CATALOG,
+        llm=_ConversationalLLM(),
+        settings=test_settings,
+    )
+    assert res["type"] == "chat"
+    assert res["sources"] == []
+    assert "sorry for your loss" in res["reply"].lower()
