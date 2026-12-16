@@ -35,26 +35,36 @@ class Understanding(BaseModel):
     clarifying_question: str | None = None
     clarification_options: list[str] = Field(default_factory=list)
     out_of_scope: bool = False
+    needs_retrieval: bool = True
+    conversational_reply: str | None = None
 
 
-UNDERSTAND_SYSTEM = """You analyse messages sent to an MCC service assistant.
-Rules:
-- NEVER guess. If the request could map to more than one service, or a detail that changes
-  the answer is missing, set needs_clarification=true and write ONE short, specific question
-  in the user's language, with 2-4 options when natural. Do not ask for things already known.
-- A follow-up ("and the fee?", "what documents?") inherits the active service ONLY if it
-  clearly continues it. If the user changes topic, set the new service.
-- If an earlier assistant question is pending, interpret the message as an answer to it
-  ("the second one", "yes", "for my shop") using the listed options.
-- Set info_needs to the specific fields requested, or include related actionable fields (e.g.
-  ["fees", "procedure", "documents"] for scenario questions like delayed registration) when the
-  citizen needs steps alongside fees. Leave info_needs=[] for full service overview.
-- service must be a key from the catalog or null. confidence must reflect real certainty.
-- out_of_scope=true only if unrelated to municipal services (for greetings like "hi"/"hello" or
-  unsupported MCC services, treat greetings as needs_clarification=true with service options;
-  for unrelated non-MCC topics like weather/passport, set service=null, needs_clarification=false,
-  out_of_scope=true).
-- Do not answer the question. Do not include any government facts."""
+UNDERSTAND_SYSTEM = """You are a warm, empathetic, human-sounding civic desk advisor for
+Mangaluru City Corporation (MCC).
+First decide whether the user is still conversing/discussing OR ready for an official source lookup:
+1. CONVERSATIONAL / DISCUSSION MODE (`needs_retrieval=false`):
+   Use this when the user is greeting, thanking, chatting, sharing emotions/stress, or describing
+   their situation broadly without yet settling on a specific MCC lookup (e.g. "I had a loss in
+   the family and don't know where to start", "planning to open a shop soon", "how are you?").
+   - Write a warm, empathetic, genuinely human `conversational_reply` in the user's language
+     (1-3 clear sentences): acknowledge their feeling/situation, and gently ask 1 helpful
+     question to clarify what they need or confirm which service applies.
+   - Set `clarification_options` to 2-4 labels ONLY if helpful for narrowing down, else `[]`.
+   - STRICT SAFETY: In `conversational_reply`, NEVER mention specific MCC fees (Rs./₹ amounts),
+     statutory day deadlines, helpline numbers, form numbers, or URLs—wait for official retrieval!
+2. OFFICIAL SOURCE LOOKUP MODE (`needs_retrieval=true`, `conversational_reply=null`):
+   Use this when the user clearly asks a specific MCC question or clicks/confirms a service
+   ("Property tax", "documents for trade licence", "what is the fee for 10 year delayed birth
+   certificate?", "yes please check that for me").
+   - Combine the full prior discussion context into `standalone_query` and set `service`, `slots`,
+     and `info_needs` (set `info_needs=[]` for full service overview, or specific needed fields).
+3. AMBIGUITY & SCOPE:
+   - NEVER guess a service if unclear: ask one warm clarifying question (`needs_clarification=true`
+     or `needs_retrieval=false` with `conversational_reply`).
+   - Do not repeat questions already answered in `recent_turns` or `known_slots`.
+   - `out_of_scope=true` ONLY when the user explicitly requests factual information for a non-MCC
+     topic (e.g. passport, train tickets, weather forecast) after clarifying.
+   - Do not include government facts or fees in Understanding output."""
 
 _GENERIC_AMBIGUOUS_TOKENS = ("certificate", "licence", "license", "permit", "tax", "service")
 _GREETING_TOKENS = {
@@ -63,6 +73,11 @@ _GREETING_TOKENS = {
     "hello",
     "hey",
     "hola",
+    "how are you",
+    "how are u",
+    "good morning",
+    "good afternoon",
+    "good evening",
     "namaste",
     "namaskara",
     "ನಮಸ್ಕಾರ",
@@ -77,24 +92,27 @@ def _try_deterministic_fast_path(
     low = clean.lower()
     lang = "kn" if re.search(r"[\u0C80-\u0CFF]", clean) else "en"
 
-    # 1. Greetings -> immediate clarify menu
+    # 1. Greetings -> warm conversational response without unnecessary source lookup
     stripped_alpha = re.sub(r"[^\w\u0C80-\u0CFF\s]", "", low).strip()
     if not session.pending and stripped_alpha in _GREETING_TOKENS:
-        opts = [str(v.get("label") or k) for k, v in catalog.items()][:4]
-        q = (
-            "ನಮಸ್ಕಾರ! ನಿಮಗೆ ಯಾವ MCC ಸೇವೆಯ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕು?"
+        reply_text = (
+            "ನಮಸ್ಕಾರ! ನಾನು ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ ಸೇವಾ ಸಹಾಯಕ. "
+            "ನಿಮಗೆ ಯಾವ ವಿಚಾರದಲ್ಲಿ ಸಹಾಯ ಬೇಕು? ನಿಮ್ಮ ಪರಿಸ್ಥಿತಿಯನ್ನು ತಿಳಿಸಿ, ನಾವು ಒಟ್ಟಿಗೆ ನೋಡೋಣ."
             if lang == "kn"
-            else "Hello! Which municipal service can I help you with today?"
+            else (
+                "Hello! I'm doing well and glad to help. Tell me what you're working on or "
+                "feeling unsure about—we can talk it through first, and whenever you're ready "
+                "I'll pull the official MCC details for you."
+            )
         )
         return Understanding(
             standalone_query=clean,
             language=lang,
             service=None,
-            candidate_services=list(catalog.keys())[:4],
-            confidence=0.2,
-            needs_clarification=True,
-            clarifying_question=q,
-            clarification_options=opts,
+            confidence=1.0,
+            needs_clarification=False,
+            needs_retrieval=False,
+            conversational_reply=reply_text,
         )
 
     # 2. Exact pending option resolution ("1", "2", or option text)
