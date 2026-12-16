@@ -66,13 +66,19 @@ def render(
 
     out = [f"**{service_label}**"]
     summary_claims = [c for c in kept if c.field == "summary"]
+    elig_claims = [c for c in kept if c.field == "eligibility"]
     cited_ids: list[str] = []
 
-    # First pass to know citation indices deterministically (summary first, then fields)
+    # First pass to know citation indices deterministically (summary, optional eligibility, fields)
     for cl in summary_claims:
         for cid in cl.source_ids:
             if cid in by_id and cid not in cited_ids:
                 cited_ids.append(cid)
+    if "eligibility" not in wanted:
+        for cl in elig_claims:
+            for cid in cl.source_ids:
+                if cid in by_id and cid not in cited_ids:
+                    cited_ids.append(cid)
     for f in wanted:
         claims = [c for c in kept if c.field == f]
         for cl in claims:
@@ -85,6 +91,13 @@ def render(
     if summary_claims:
         out.append("\n**Direct answer**")
         for cl in summary_claims:
+            markers = "".join(f"[{cit_index[i]}]" for i in cl.source_ids if i in cit_index)
+            suffix = f" {markers}" if markers else ""
+            out.append(f"- {cl.text}{suffix}")
+
+    if "eligibility" not in wanted and elig_claims:
+        out.append(f"\n**{FIELDS['eligibility']}**")
+        for cl in elig_claims:
             markers = "".join(f"[{cit_index[i]}]" for i in cl.source_ids if i in cit_index)
             suffix = f" {markers}" if markers else ""
             out.append(f"- {cl.text}{suffix}")
