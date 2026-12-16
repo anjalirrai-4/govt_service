@@ -65,7 +65,8 @@ function getInitialAutoSpeak(): boolean {
 function inferRestoredType(text: string): ReplyType {
   if (/^\*\*.+\*\*/.test(text.trim())) return "answer";
   if (/couldn't find verified|ಪರಿಶೀಲಿಸಿದ ಅಧಿಕೃತ ಮಾಹಿತಿ/i.test(text)) return "not_found";
-  return "clarify";
+  if (/\n\d+\.\s+/.test(text)) return "clarify";
+  return "chat";
 }
 
 export function App() {
@@ -83,7 +84,7 @@ export function App() {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   const strings = UI_STRINGS[lang];
   const playback = useSpeechPlayback();
@@ -150,7 +151,10 @@ export function App() {
 
   useEffect(() => {
     if (messages.length > 0 || loading || transcribing || errorMsg) {
-      scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      const el = mainRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
     }
   }, [messages, loading, transcribing, errorMsg]);
 
@@ -344,7 +348,7 @@ export function App() {
   );
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-paper text-ink">
+    <div className="fixed inset-0 flex w-full overflow-hidden bg-paper text-ink">
       <ServiceSidebar
         services={services}
         strings={strings}
@@ -361,7 +365,7 @@ export function App() {
         onSelectService={handleSelectService}
       />
 
-      <div className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <HeaderBar
           strings={strings}
           lang={lang}
@@ -399,9 +403,10 @@ export function App() {
         ) : null}
 
         <main
+          ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
         >
           <div className="mx-auto flex w-full max-w-[740px] flex-col space-y-5">
             {messages.length === 0 ? (
@@ -504,8 +509,6 @@ export function App() {
                 </div>
               </div>
             ) : null}
-
-            <div ref={scrollEndRef} />
           </div>
 
           <div aria-live="polite" aria-atomic="true" className="visually-hidden">
