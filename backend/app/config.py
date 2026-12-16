@@ -33,9 +33,11 @@ class Settings(BaseSettings):
     sarvam_api_key: str = Field(default="", alias="SARVAM_API_KEY")
     sarvam_stt_model: str = Field(default="saaras:v4", alias="SARVAM_STT_MODEL")
     sarvam_tts_model: str = Field(default="bulbul:v3", alias="SARVAM_TTS_MODEL")
-    sarvam_tts_speaker: str = Field(default="suhani", alias="SARVAM_TTS_SPEAKER")
-    sarvam_tts_pace: float = Field(default=0.90, alias="SARVAM_TTS_PACE")
-    sarvam_tts_temperature: float = Field(default=0.45, alias="SARVAM_TTS_TEMPERATURE")
+    sarvam_tts_speaker: str = Field(default="anand", alias="SARVAM_TTS_SPEAKER")
+    sarvam_tts_pace: float = Field(default=0.86, alias="SARVAM_TTS_PACE")
+    sarvam_tts_temperature: float = Field(default=0.30, alias="SARVAM_TTS_TEMPERATURE")
+    edge_tts_voice_en: str = Field(default="en-US-AndrewNeural", alias="EDGE_TTS_VOICE_EN")
+    edge_tts_voice_kn: str = Field(default="kn-IN-GaganNeural", alias="EDGE_TTS_VOICE_KN")
     groq_stt_model: str = Field(default="whisper-large-v3-turbo", alias="GROQ_STT_MODEL")
 
     # Embedding & vector store

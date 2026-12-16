@@ -89,8 +89,8 @@ def test_sarvam_stt_and_tts_happy_path() -> None:
                 {"transcript": "Documents for trade licence", "language_code": "en-IN"},
             )
         payload = kwargs.get("json") or {}
-        assert payload.get("speaker") == "suhani"
-        assert payload.get("pace") == 0.9
+        assert payload.get("speaker") == "anand"
+        assert payload.get("pace") == 0.86
         assert payload.get("speech_sample_rate") == 24000
         return _Resp(200, {"audios": ["UklGRg=="]})
 

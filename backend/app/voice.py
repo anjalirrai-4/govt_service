@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import re
+import socket
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -116,11 +118,12 @@ def to_speech_text(reply: str, *, reply_type: str, lang: str | None = None) -> t
         lines.append(ln)
 
     spoken = " ".join(lines).strip()
-    if reply_type == "clarify" and len(spoken) > 400:
-        spoken = spoken[:400]
-    elif len(spoken) > 650:
-        cut = spoken[:650].rsplit(".", 1)[0]
-        spoken = f"{cut}." if cut else spoken[:650]
+    if reply_type in ("clarify", "chat") and len(spoken) > 360:
+        cut = spoken[:360].rsplit(".", 1)[0]
+        spoken = f"{cut}." if cut else spoken[:360]
+    elif len(spoken) > 380:
+        cut = spoken[:380].rsplit(".", 1)[0]
+        spoken = f"{cut}." if cut else spoken[:380]
 
     bcp47 = _normalize_bcp47(lang, spoken)
     return spoken, bcp47
@@ -138,9 +141,9 @@ class SarvamVoiceClient:
         *,
         stt_model: str = "saaras:v4",
         tts_model: str = "bulbul:v3",
-        tts_speaker: str = "suhani",
-        tts_pace: float = 0.90,
-        tts_temperature: float = 0.45,
+        tts_speaker: str = "anand",
+        tts_pace: float = 0.86,
+        tts_temperature: float = 0.30,
         http_post: Callable[..., requests.Response] | None = None,
     ) -> None:
         if not api_key:
@@ -288,7 +291,7 @@ class GroqTtsClient:
         api_key: str,
         *,
         model: str = "canopylabs/orpheus-v1-english",
-        voice: str = "autumn",
+        voice: str = "daniel",
         http_post: Callable[..., requests.Response] | None = None,
     ) -> None:
         if not api_key:
@@ -318,8 +321,70 @@ class GroqTtsClient:
         return base64.b64encode(resp.content).decode("ascii"), "audio/wav"
 
 
+_DNS_LOCK = threading.Lock()
+
+
+class EdgeNeuralTtsClient:
+    """Free calm neural TTS using IPv4-first Edge voices (Baymax-like soft male delivery)."""
+
+    def __init__(
+        self,
+        *,
+        voice_en: str = "en-US-AndrewNeural",
+        voice_kn: str = "kn-IN-GaganNeural",
+        rate: str = "-10%",
+        pitch: str = "-3Hz",
+    ) -> None:
+        self.voice_en = voice_en
+        self.voice_kn = voice_kn
+        self.rate = rate
+        self.pitch = pitch
+
+    def synthesize(self, text: str, *, language_code: str) -> tuple[str, str]:
+        import edge_tts
+
+        voice = self.voice_kn if language_code.startswith("kn") else self.voice_en
+
+        async def _stream() -> bytes:
+            comm = edge_tts.Communicate(
+                text[:1200],
+                voice,
+                rate=self.rate,
+                pitch=self.pitch,
+            )
+            buf = bytearray()
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    buf.extend(chunk["data"])
+            return bytes(buf)
+
+        # Force IPv4 DNS resolution so Docker does not stall on unreachable IPv6 routes
+        with _DNS_LOCK:
+            orig_gai = socket.getaddrinfo
+
+            def _ipv4_gai(
+                host: Any,
+                port: Any,
+                family: int = 0,
+                type: int = 0,  # noqa: A002
+                proto: int = 0,
+                flags: int = 0,
+            ) -> Any:
+                return orig_gai(host, port, socket.AF_INET, type, proto, flags)
+
+            socket.getaddrinfo = _ipv4_gai  # type: ignore[assignment]
+            try:
+                audio_bytes = asyncio.run(_stream())
+            finally:
+                socket.getaddrinfo = orig_gai
+
+        if not audio_bytes:
+            raise RuntimeError("Edge TTS returned empty audio stream")
+        return base64.b64encode(audio_bytes).decode("ascii"), "audio/mpeg"
+
+
 class VoiceService:
-    """Voice-first STT/TTS orchestrator: Sarvam AI -> Groq Whisper/Orpheus -> Browser."""
+    """Voice-first STT/TTS orchestrator: Sarvam -> Groq -> Edge Neural -> Browser."""
 
     def __init__(
         self,
@@ -328,6 +393,7 @@ class VoiceService:
         sarvam: SarvamVoiceClient | None = None,
         groq: GroqSttClient | None = None,
         groq_tts: GroqTtsClient | None = None,
+        edge_tts_client: EdgeNeuralTtsClient | None = None,
     ) -> None:
         self.settings = settings
         self.sarvam = sarvam or (
@@ -350,6 +416,15 @@ class VoiceService:
         self.groq_tts = groq_tts or (
             GroqTtsClient(settings.groq_api_key)
             if settings.groq_api_key and settings.voice_provider in ("auto", "groq")
+            else None
+        )
+        self.edge_tts = edge_tts_client or (
+            EdgeNeuralTtsClient(
+                voice_en=settings.edge_tts_voice_en,
+                voice_kn=settings.edge_tts_voice_kn,
+            )
+            if settings.voice_provider != "fake"
+            and (settings.llm_provider != "fake" or settings.voice_provider == "sarvam")
             else None
         )
         self._tts_lock = threading.Lock()
@@ -428,7 +503,8 @@ class VoiceService:
             and not self._groq_tts_disabled
             and self.settings.voice_provider in ("auto", "groq")
         )
-        return sarvam_ok or groq_ok
+        edge_ok = self.edge_tts is not None and self.settings.voice_provider == "auto"
+        return sarvam_ok or groq_ok or edge_ok
 
     def get_cached(
         self,
@@ -493,6 +569,15 @@ class VoiceService:
                 if status in (400, 401, 403):
                     self._groq_tts_disabled = True
                 logger.warning("Groq Orpheus TTS unavailable (%s)", type(exc).__name__)
+
+        if self.edge_tts is not None and self.settings.voice_provider == "auto":
+            try:
+                audio_b64, mime = self.edge_tts.synthesize(speech_text, language_code=bcp47)
+                return audio_b64, mime, "edge-neural"
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Edge neural TTS failed (%s); falling back to browser", type(exc).__name__
+                )
         return None
 
     def synthesize(
