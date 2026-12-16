@@ -73,7 +73,15 @@ function CitationMarkers({
         <a
           key={n}
           href={`#src-${messageId}-${n}`}
-          onClick={onOpenSources}
+          onClick={(e) => {
+            e.preventDefault();
+            onOpenSources();
+            window.setTimeout(() => {
+              document
+                .getElementById(`src-${messageId}-${n}`)
+                ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }, 30);
+          }}
           className="rounded-civic bg-primary-tint/80 px-1 py-0.5 text-[11px] font-medium text-primary hover:bg-primary hover:text-white"
         >
           [{n}]
@@ -264,6 +272,17 @@ export function ServiceSheetMessage({
       <span>{isPlaying ? strings.voiceStop : strings.voiceListen}</span>
     </button>
   ) : null;
+
+  if (type === "chat") {
+    return (
+      <article className="civic-fade-in rounded-sheet border border-border bg-surface px-5 py-4 text-ink">
+        <div className="flex items-start justify-between gap-3">
+          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink">{reply}</p>
+          {speakBtn}
+        </div>
+      </article>
+    );
+  }
 
   if (type === "not_found") {
     return (
