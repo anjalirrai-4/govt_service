@@ -113,10 +113,11 @@ def handle_turn(
     if u is None:
         u = understand(s, msg, catalog=catalog, llm=llm, window=settings.window)
 
-    # State update: reset slots on service switch (Section 8.6)
+    # State update: reset slots only when switching between two different services (Section 8.6)
     if u.service in catalog and u.service != s.active_service:
+        if s.active_service is not None:
+            s.slots = {}
         s.active_service = u.service
-        s.slots = {}
     for slot in u.slots:
         s.slots[slot.key] = slot.value
 
@@ -208,6 +209,13 @@ def handle_turn(
                             )
                         unverified.discard("department")
                         partial.discard("department")
+                if "fees" in wanted_fields and not any(c.field == "fees" for c in kept):
+                    db_fees = [c for c in chunks if c.id.startswith("db:fee:")]
+                    if db_fees:
+                        for fch in db_fees:
+                            kept.append(Claim(field="fees", text=fch.text, source_ids=[fch.id]))
+                        unverified.discard("fees")
+                        partial.discard("fees")
             if not kept:
                 reply = NOT_FOUND
                 kind = "not_found"
