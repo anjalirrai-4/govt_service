@@ -41,7 +41,7 @@ class GeminiLLMClient:
         self.model = model
         self._client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=20_000),
+            http_options=types.HttpOptions(timeout=10_000),
         )
 
     def llm_json(self, prompt: str, schema: type[TModel], system: str) -> TModel:
@@ -62,6 +62,9 @@ class GeminiLLMClient:
                 return schema.model_validate_json(resp.text or "")
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
+                msg = str(exc)
+                if any(code in msg for code in ("401", "403", "429", "503", "UNAVAILABLE")):
+                    break
         raise RuntimeError(f"LLM JSON failed: {last_err}")
 
     def llm_text(self, prompt: str, system: str) -> str:
@@ -147,25 +150,47 @@ class GroqLLMClient:
 
 
 class FallbackLLMClient:
-    """Try primary LLMClient (Gemini) and fall back to secondary LLMClient (Groq) on error."""
+    """Try primary LLMClient, then fallback, then optional tertiary LLMClient on error."""
 
-    def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
+    def __init__(
+        self,
+        primary: LLMClient,
+        fallback: LLMClient,
+        tertiary: LLMClient | None = None,
+    ) -> None:
         self.primary = primary
         self.fallback = fallback
+        self.tertiary = tertiary
 
     def llm_json(self, prompt: str, schema: type[TModel], system: str) -> TModel:
         try:
             return self.primary.llm_json(prompt, schema, system)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Primary LLM json failed (%s); falling back to Groq", type(exc).__name__)
-            return self.fallback.llm_json(prompt, schema, system)
+            logger.warning("Primary LLM json failed (%s); trying fallback", type(exc).__name__)
+            try:
+                return self.fallback.llm_json(prompt, schema, system)
+            except Exception as fb_exc:  # noqa: BLE001
+                if self.tertiary is not None:
+                    logger.warning(
+                        "Fallback LLM json failed (%s); trying tertiary", type(fb_exc).__name__
+                    )
+                    return self.tertiary.llm_json(prompt, schema, system)
+                raise
 
     def llm_text(self, prompt: str, system: str) -> str:
         try:
             return self.primary.llm_text(prompt, system)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Primary LLM text failed (%s); falling back to Groq", type(exc).__name__)
-            return self.fallback.llm_text(prompt, system)
+            logger.warning("Primary LLM text failed (%s); trying fallback", type(exc).__name__)
+            try:
+                return self.fallback.llm_text(prompt, system)
+            except Exception as fb_exc:  # noqa: BLE001
+                if self.tertiary is not None:
+                    logger.warning(
+                        "Fallback LLM text failed (%s); trying tertiary", type(fb_exc).__name__
+                    )
+                    return self.tertiary.llm_text(prompt, system)
+                raise
 
 
 _KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
@@ -592,11 +617,19 @@ def get_llm_client(settings: Settings) -> LLMClient:
     if settings.llm_provider == "groq":
         if settings.groq_api_key:
             groq = _cached_groq(settings.groq_api_key, settings.groq_model)
+            spare = (
+                _cached_groq(settings.groq_api_key, "openai/gpt-oss-20b")
+                if settings.groq_model != "openai/gpt-oss-20b"
+                else None
+            )
             if settings.gemini_api_key:
                 return FallbackLLMClient(
                     primary=groq,
                     fallback=_cached_gemini(settings.gemini_api_key, settings.gemini_model),
+                    tertiary=spare,
                 )
+            if spare is not None:
+                return FallbackLLMClient(primary=groq, fallback=spare)
             return groq
         if settings.gemini_api_key:
             return _cached_gemini(settings.gemini_api_key, settings.gemini_model)
