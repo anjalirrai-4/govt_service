@@ -39,20 +39,52 @@ flowchart TD
 
 ## Setup & Running with Docker
 
-1. Copy environment template:
+1. Copy the environment template:
    ```bash
    cp .env.example .env
    ```
 2. Configure `.env`:
    - For offline/deterministic testing, leave `LLM_PROVIDER=fake`.
-   - For live Gemini generation (with optional Groq fallback), set `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-3.5-flash-lite`, and optionally `GROQ_API_KEY=...`, `GROQ_MODEL=openai/gpt-oss-120b`.
+   - For live generation with fallback, set `LLM_PROVIDER=groq` (`GROQ_API_KEY=...`, `GROQ_MODEL=qwen/qwen3.8-27b`) with `GEMINI_API_KEY=...` (`GEMINI_MODEL=gemini-3.5-flash-lite`) as fallback (or set `LLM_PROVIDER=gemini` to use Gemini primary with Groq fallback).
+   - For multilingual voice, set `VOICE_PROVIDER=auto` and provide `SARVAM_API_KEY` / `GROQ_API_KEY` (`whisper-large-v3-turbo` fallback).
    - Set a strong `ADMIN_KEY` for `POST /admin/ingest`.
-   - Note: default host port mappings in `docker-compose.yml` are `FRONTEND_PORT=3000` and `BACKEND_PORT=8001` (configurable via env).
+   - Default host port mappings in `docker-compose.yml` are `FRONTEND_PORT=3000` and `BACKEND_PORT=8001`.
 3. Start PostgreSQL, backend, and frontend:
    ```bash
+   # Build and start everything
    docker compose up -d --build
+
+   # Or rebuild using cached base images without pulling
+   docker compose build --pull=false && docker compose up -d
    ```
-4. Open `http://localhost:3000` (or check backend `http://localhost:8001/health`).
+4. Open `http://localhost:3000` (or verify API health at `http://localhost:8001/health`).
+
+### Useful Docker Commands
+
+```bash
+# Check container status
+docker compose ps
+
+# Follow backend and frontend logs
+docker compose logs -f backend frontend
+
+# Re-ingest PDFs & approved URLs from data/sources.yaml
+docker compose exec backend python -m app.ingest.cli
+
+# Stop all containers
+docker compose down
+```
+
+### Port Forwarding (Share on Phone / Another Device)
+
+Because `frontend/nginx.conf` proxies `/api/*` internally to the backend, **only port `3000`** needs to be forwarded. Using an HTTPS tunnel also allows browser microphone access on mobile devices:
+
+```bash
+# Quick public HTTPS link using SSH
+ssh -R 80:localhost:3000 nokey@localhost.run
+```
+
+Alternatively, in VS Code / IDE **Ports** panel, forward port `3000` and set visibility to **Public**.
 
 ---
 
@@ -60,11 +92,11 @@ flowchart TD
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `fake` | `fake` (deterministic offline) or `gemini` (`google-genai`) |
-| `GEMINI_API_KEY` | `""` | Google Gemini API key (required when `LLM_PROVIDER=gemini`) |
+| `LLM_PROVIDER` | `fake` | `fake` (deterministic offline), `groq`, or `gemini` |
+| `GEMINI_API_KEY` | `""` | Google Gemini API key |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID |
-| `GROQ_API_KEY` | `""` | Optional Groq API key used as automatic fallback when Gemini fails |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq fallback model ID |
+| `GROQ_API_KEY` | `""` | Groq API key (used as primary or automatic fallback) |
+| `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq model ID |
 | `VOICE_PROVIDER` | `auto` | `auto` (Sarvam if key set, else Groq Whisper STT + browser TTS), `sarvam`, `groq`, or `fake` |
 | `SARVAM_API_KEY` | `""` | Optional Sarvam AI key for Indian-accent/Kannada STT (`saaras:v4`) & TTS (`bulbul:v3`) |
 | `GROQ_STT_MODEL` | `whisper-large-v3-turbo` | Groq multilingual Whisper STT model |
