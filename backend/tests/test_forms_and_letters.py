@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pymupdf
 from fastapi.testclient import TestClient
 
@@ -71,6 +73,8 @@ def test_forms_catalog_and_blank_and_filled_pdfs(test_settings: Settings) -> Non
 
 def test_real_ejanma_form1_and_form2_overlay_if_present() -> None:
     """Verify overlay on the actual downloaded Karnataka eJanMa Form 1 and Form 2 PDFs."""
+    repo_data = Path(__file__).resolve().parents[2] / "data"
+    assert (repo_data / "forms" / "1_BirthReportForm_1.pdf").is_file()
     b_bytes, _ = fill_official_form_pdf(
         "birth_form_1",
         {
@@ -88,7 +92,7 @@ def test_real_ejanma_form1_and_form2_overlay_if_present() -> None:
             "informant_mobile": "9845012345",
             "informant_address": "4-12-89, Lalbagh",
         },
-        "data",
+        repo_data,
     )
     doc = pymupdf.open(stream=b_bytes, filetype="pdf")
     txt = "\n".join(p.get_text() for p in doc)
@@ -113,7 +117,7 @@ def test_real_ejanma_form1_and_form2_overlay_if_present() -> None:
             "informant_mobile": "9845012345",
             "informant_address": "4-12-89, Bejai",
         },
-        "data",
+        repo_data,
     )
     doc2 = pymupdf.open(stream=d_bytes, filetype="pdf")
     txt2 = "\n".join(p.get_text() for p in doc2)
@@ -219,8 +223,9 @@ def test_chat_offers_forms_and_assists_only_when_user_says_yes(
         db: Database = client.app.state.db  # type: ignore[attr-defined]
         emb = FakeEmbedder()
         chunks = build_chunks(
-            "Required documents for Birth certificate: Hospital Birth Notification and Parent Aadhaar. "
-            "Verified fee: Rs. 0 within 21 days. Official portal: https://ejanma.karnataka.gov.in",
+            "Required documents for Birth certificate: Hospital Birth Notification and "
+            "Parent Aadhaar. Verified fee: Rs. 0 within 21 days. "
+            "Official portal: https://ejanma.karnataka.gov.in",
             service="birth_certificate",
             department="Health Wing",
             doc="birth_guide.pdf",
@@ -308,9 +313,9 @@ def test_chat_offers_forms_and_assists_only_when_user_says_yes(
 def test_instant_browser_voice_payload_casual_chat_and_no_generic_eligibility(
     test_settings: Settings,
 ) -> None:
-    """Verify instant speech_text on /chat, natural casual chat, and omitted generic eligibility."""
+    """Verify instant speech_text on /chat, casual chat, and omitted generic eligibility."""
     with TestClient(create_app(test_settings)) as client:
-        # 1. Casual greeting/question returns instant chat reply + speech_text without asking MCC details
+        # 1. Casual greeting returns instant reply + speech_text without asking MCC details
         r_hi = client.post(
             "/chat",
             json={

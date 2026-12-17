@@ -192,12 +192,12 @@ def handle_turn(
                 language=effective_lang,
             )
             s.assist_state = new_state
-            forms_items, _ = build_service_forms_payload(svc, language=effective_lang)
+            offer_forms, _ = build_service_forms_payload(svc, language=effective_lang)
             return _save_and_return(
                 reply_text=reply_txt,
                 resp_type="form_assist",
                 service=svc,
-                forms=forms_items,
+                forms=offer_forms,
                 assist_state_meta=meta,
             )
         if is_negative_assist(msg):
@@ -205,28 +205,38 @@ def handle_turn(
             s.pending_assist_offer = None
             s.assist_state = None
             reply_txt = (
-                "ಸರಿ! ಮೇಲಿನ ಖಾಲಿ ಅಧಿಕೃತ PDF ನಮೂನೆಯನ್ನು ನೀವು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ ಸ್ವತಃ ಭರ್ತಿ ಮಾಡಬಹುದು. ಬೇರೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ಕೇಳಿ."
+                "ಸರಿ! ಮೇಲಿನ ಖಾಲಿ ಅಧಿಕೃತ PDF ನಮೂನೆಯನ್ನು ನೀವು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ ಸ್ವತಃ ಭರ್ತಿ ಮಾಡಬಹುದು. "
+                "ಬೇರೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ಕೇಳಿ."
                 if effective_lang == "kn"
-                else "No problem! You can download the blank official PDF form above anytime and fill it out yourself. Let me know if you need anything else."
+                else (
+                    "No problem! You can download the blank official PDF form above anytime "
+                    "and fill it out yourself. Let me know if you need anything else."
+                )
             )
             return _save_and_return(reply_text=reply_txt, resp_type="chat", service=svc)
 
     # 0B. Handle active guided form/letter filling turns
     if s.assist_state and not s.pending:
         if is_cancel_assist(msg):
-            svc = s.assist_state.get("service")
+            cancel_svc = str(s.assist_state.get("service") or "") or None
             s.assist_state = None
             reply_txt = (
-                "ಫಾರ್ಮ್ ಭರ್ತಿ ಸಹಾಯವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ. ಬೇರೆ ಯಾವುದೇ ಸೇವೆಯ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ತಿಳಿಸಿ."
+                "ಫಾರ್ಮ್ ಭರ್ತಿ ಸಹಾಯವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ. "
+                "ಬೇರೆ ಯಾವುದೇ ಸೇವೆಯ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ತಿಳಿಸಿ."
                 if effective_lang == "kn"
-                else "Okay, I've cancelled the form-filling session. Let me know if you need help with anything else."
+                else (
+                    "Okay, I've cancelled the form-filling session. "
+                    "Let me know if you need help with anything else."
+                )
             )
-            return _save_and_return(reply_text=reply_txt, resp_type="chat", service=svc)
+            return _save_and_return(reply_text=reply_txt, resp_type="chat", service=cancel_svc)
 
-        # If user asks an unrelated civic question (e.g. "what is the fee?"), exit assist and answer normally
-        is_civic_q = (
-            ":" not in msg
-            and bool(re.search(r"\b(?:fee|fees|cost|document|documents|procedure|office|address|tell me about)\b", msg.lower()))
+        # If user asks an unrelated civic question, exit assist and answer normally
+        is_civic_q = ":" not in msg and bool(
+            re.search(
+                r"\b(?:fee|fees|cost|document|documents|procedure|office|address|tell me about)\b",
+                msg.lower(),
+            )
         )
         if not is_civic_q:
             reply_txt, new_state, draft_updates, meta = process_assist_turn(
@@ -235,14 +245,14 @@ def handle_turn(
                 llm=llm,
                 language=effective_lang,
             )
-            svc = str(new_state.get("service") or s.active_service or "")
+            active_svc = str(new_state.get("service") or s.active_service or "")
             s.assist_state = new_state
-            forms_items, _ = build_service_forms_payload(svc, language=effective_lang)
+            forms_list, _ = build_service_forms_payload(active_svc, language=effective_lang)
             return _save_and_return(
                 reply_text=reply_txt,
                 resp_type="form_assist",
-                service=svc or None,
-                forms=forms_items,
+                service=active_svc or None,
+                forms=forms_list,
                 assist_state_meta=meta,
                 assist_draft_updates=draft_updates,
             )
@@ -253,8 +263,12 @@ def handle_turn(
         req_kind, req_svc = is_explicit_form_or_letter_request(msg, s.active_service)
         if req_kind and req_svc and req_svc in catalog:
             s.active_service = req_svc
-            forms_items, assist_prompt = build_service_forms_payload(req_svc, language=effective_lang)
-            if req_kind == "letter" and re.search(r"\b(?:draft|write|generate|prepare|help)\b", msg.lower()):
+            req_forms, req_assist_prompt = build_service_forms_payload(
+                req_svc, language=effective_lang
+            )
+            if req_kind == "letter" and re.search(
+                r"\b(?:draft|write|generate|prepare|help)\b", msg.lower()
+            ):
                 reply_txt, new_state, meta = start_assist_session(
                     service_key=req_svc,
                     mode="letter",
@@ -265,28 +279,36 @@ def handle_turn(
                     reply_text=reply_txt,
                     resp_type="form_assist",
                     service=req_svc,
-                    forms=forms_items,
+                    forms=req_forms,
                     assist_state_meta=meta,
                 )
-            if forms_items:
+            if req_forms:
                 s.pending_assist_offer = req_svc
                 svc_label = str(catalog[req_svc].get("label") or req_svc)
                 reply_txt = (
-                    f"**{svc_label}** ಅಧಿಕೃತ ಅರ್ಜಿ ನಮೂನೆಗಳು ಕೆಳಗೆ ಲಭ್ಯವಿವೆ. {assist_prompt}"
+                    f"**{svc_label}** ಅಧಿಕೃತ ಅರ್ಜಿ ನಮೂನೆಗಳು ಕೆಳಗೆ ಲಭ್ಯವಿವೆ. {req_assist_prompt}"
                     if effective_lang == "kn"
-                    else f"Here are the official application form(s) for **{svc_label}** (you can download the blank PDF directly below).\n\n{assist_prompt}"
+                    else (
+                        f"Here are the official application form(s) for **{svc_label}** "
+                        "(you can download the blank PDF directly below)."
+                        f"\n\n{req_assist_prompt}"
+                    )
                 )
                 return _save_and_return(
                     reply_text=reply_txt,
                     resp_type="chat",
                     service=req_svc,
                     options=(
-                        ["Yes, help me fill the form", "Yes, draft application letter", "No, I'll fill it myself"]
+                        [
+                            "Yes, help me fill the form",
+                            "Yes, draft application letter",
+                            "No, I'll fill it myself",
+                        ]
                         if effective_lang == "en"
                         else ["ಹೌದು, ಸಹಾಯ ಬೇಕು", "ಬೇಡ"]
                     ),
-                    forms=forms_items,
-                    assist_prompt=assist_prompt,
+                    forms=req_forms,
+                    assist_prompt=req_assist_prompt,
                 )
 
     u = None
@@ -468,7 +490,7 @@ def handle_turn(
     store.log_message(session_id, "user", msg, kind)
     store.log_message(session_id, "assistant", reply, kind)
 
-    result = {
+    result: dict[str, Any] = {
         "reply": reply,
         "type": kind,
         "service": s.active_service,

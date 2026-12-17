@@ -11,7 +11,6 @@ interface OfficialFormsPanelProps {
   lang: UiLang;
   strings: UiStrings;
   onSelectAssistChoice: (choiceText: string) => void;
-  onOpenLetterModalForService?: (serviceKey: string) => void;
 }
 
 export function OfficialFormsPanel({

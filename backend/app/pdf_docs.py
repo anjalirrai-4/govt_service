@@ -60,7 +60,9 @@ def _split_address_parts(addr: str) -> tuple[str, str]:
     return s, ""
 
 
-def _clear_inner_rect(page: pymupdf.Page, rect: tuple[float, float, float, float], pad: float = 1.8) -> None:
+def _clear_inner_rect(
+    page: pymupdf.Page, rect: tuple[float, float, float, float], pad: float = 1.8
+) -> None:
     r = pymupdf.Rect(rect[0] + pad, rect[1] + pad, rect[2] - pad, rect[3] - pad)
     if r.width > 2 and r.height > 2:
         page.draw_rect(r, color=None, fill=(1, 1, 1), overlay=True)
@@ -142,6 +144,53 @@ def _draw_digit_boxes(
             color=INK_COLOR,
             overlay=True,
         )
+
+
+def _fill_name_boxes(
+    page: pymupdf.Page,
+    boxes: list[tuple[float, float, float, float]],
+    full_name: str,
+    *,
+    fontsize: float = 8.8,
+) -> None:
+    """Split a full name into (First, Middle, Last) and render inside 3 boxes."""
+    parts = _split_name_3(full_name)
+    for box, part in zip(boxes, parts, strict=True):
+        if part:
+            _draw_centered_text(page, box, part.upper(), fontsize=fontsize, clear_bg=True)
+
+
+def _grid_boxes(
+    x0: float, y0: float, step: float, y1: float, count: int
+) -> list[tuple[float, float, float, float]]:
+    """Build adjacent uniform boxes along a horizontal row."""
+    return [(x0 + i * step, y0, x0 + (i + 1) * step, y1) for i in range(count)]
+
+
+def _edge_boxes(
+    edges: list[float], y0: float, y1: float
+) -> list[tuple[float, float, float, float]]:
+    """Build horizontal boxes from consecutive column edge x-coordinates."""
+    return [(edges[i], y0, edges[i + 1], y1) for i in range(len(edges) - 1)]
+
+
+_SECTION_TITLES: dict[str, tuple[str, str]] = {
+    "general": ("Section A: Application Details", "General Application Details / ಸಾಮಾನ್ಯ ವಿವರಗಳು"),
+    "part1": ("Part-1: General Owner & Property Details", "ಭಾಗ-1: ಮಾಲೀಕರು ಮತ್ತು ಆಸ್ತಿ ವಿವರಗಳು"),
+    "part2": ("Part-2: Property Classification & Land Details", "ಭಾಗ-2: ಆಸ್ತಿ ವರ್ಗೀಕರಣ ಮತ್ತು ಭೂಮಿ ವಿವರ"),
+    "part3": (
+        "Part-3: Building & Floor Metrics (for SAS Computation)",
+        "ಭಾಗ-3: ಕಟ್ಟಡ ಮತ್ತು ಮಹಡಿ ವಿವರಗಳು",
+    ),
+    "applicant": ("Section B: Applicant / Proprietor Details", "ವಿಭಾಗ B: ಅರ್ಜಿದಾರರ ವಿವರಗಳು"),
+    "business": ("Section C: Business / Trade Category Details", "ವಿಭಾಗ C: ವ್ಯಾಪಾರದ ವಿವರಗಳು"),
+    "premises": ("Section D: Premises & Property Tax Details", "ವಿಭಾಗ D: ಅಂಗಡಿ ಸ್ಥಳದ ವಿವರಗಳು"),
+    "legal": ("Part-1: Legal Information", "ಭಾಗ-1: ಕಾನೂನು ಮಾಹಿತಿ"),
+    "address": ("Address Details", "ವಿಳಾಸ ವಿವರಗಳು"),
+    "place": ("Place of Event", "ಘಟನೆಯ ಸ್ಥಳ"),
+    "informant": ("Informant Details", "ಮಾಹಿತಿದಾರರ ವಿವರಗಳು"),
+    "statistical": ("Part-2: Statistical Information", "ಭಾಗ-2: ಸಾಂಖ್ಯಿಕ ಮಾಹಿತಿ"),
+}
 
 
 def _draw_checkmark(page: pymupdf.Page, rect: tuple[float, float, float, float]) -> None:
@@ -390,64 +439,93 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
             _draw_checkmark(p2, (235.2, 293.8, 249.7, 306.1))
 
     # 3. Child's Name & Aadhaar
-    child_parts = _split_name_3(str(values.get("child_name") or ""))
-    child_boxes = [
-        (294.2, 194.5, 391.2, 241.8),
-        (391.2, 194.5, 490.4, 241.6),
-        (490.1, 194.8, 587.4, 241.9),
-    ]
-    for box, part in zip(child_boxes, child_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=9.2, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [
+            (294.2, 194.5, 391.2, 241.8),
+            (391.2, 194.5, 490.4, 241.6),
+            (490.1, 194.8, 587.4, 241.9),
+        ],
+        str(values.get("child_name") or ""),
+        fontsize=9.2,
+    )
 
-    aad_x = [294.0, 316.0, 342.0, 367.0, 391.0, 414.5, 440.0, 465.5, 490.0, 513.5, 538.0, 563.0, 587.0]
+    aad_x = [
+        294.0, 316.0, 342.0, 367.0, 391.0, 414.5, 440.0,
+        465.5, 490.0, 513.5, 538.0, 563.0, 587.0,
+    ]
     child_aad = _clean_digits(str(values.get("child_aadhaar") or ""), 12)
     if child_aad:
-        _draw_digit_boxes(p1, [(aad_x[i], 242.0, aad_x[i + 1], 267.5) for i in range(12)], child_aad, fontsize=9.5, clear_bg=False)
+        _draw_digit_boxes(
+            p1,
+            _edge_boxes(aad_x, 242.0, 267.5),
+            child_aad,
+            fontsize=9.5,
+            clear_bg=False,
+        )
 
     # 4. Father's Name, Aadhaar, Mobile, Email
-    father_parts = _split_name_3(str(values.get("father_name") or ""))
-    father_boxes = [
-        (294.4, 268.8, 391.9, 296.9),
-        (391.9, 268.8, 489.4, 296.9),
-        (489.5, 268.8, 586.9, 296.9),
-    ]
-    for box, part in zip(father_boxes, father_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=9.0, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [
+            (294.4, 268.8, 391.9, 296.9),
+            (391.9, 268.8, 489.4, 296.9),
+            (489.5, 268.8, 586.9, 296.9),
+        ],
+        str(values.get("father_name") or ""),
+        fontsize=9.0,
+    )
 
     father_aad = _clean_digits(str(values.get("father_aadhaar") or ""), 12)
     if father_aad:
-        _draw_digit_boxes(p1, [(aad_x[i], 297.0, aad_x[i + 1], 316.8) for i in range(12)], father_aad, fontsize=9.2, clear_bg=False)
+        _draw_digit_boxes(
+            p1,
+            _edge_boxes(aad_x, 297.0, 316.8),
+            father_aad,
+            fontsize=9.2,
+            clear_bg=False,
+        )
 
-    mob_edges = [294.0, 332.3, 355.0, 376.8, 397.8, 418.6, 441.0, 462.8, 484.1, 504.0, 526.6, 548.5]
+    mob_edges = [
+        294.0, 332.3, 355.0, 376.8, 397.8, 418.6,
+        441.0, 462.8, 484.1, 504.0, 526.6, 548.5,
+    ]
     f_mob = _clean_digits(str(values.get("father_mobile") or ""), 10)
     if f_mob:
-        f_mob_boxes = [(mob_edges[i], 318.2, mob_edges[i + 1], 338.2) for i in range(10)]
-        _draw_digit_boxes(p1, f_mob_boxes, f_mob, fontsize=9.2, clear_bg=False)
+        _draw_digit_boxes(
+            p1, _edge_boxes(mob_edges[:11], 318.2, 338.2), f_mob, fontsize=9.2, clear_bg=False
+        )
     f_email = str(values.get("father_email") or "").strip()
     if f_email:
         _draw_left_text(p1, (298.0, 340.5, 585.0, 354.0), f_email, fontsize=8.5)
 
     # 5. Mother's Name, Aadhaar, Mobile, Email
-    mother_parts = _split_name_3(str(values.get("mother_name") or ""))
-    mother_boxes = [
-        (294.4, 354.6, 391.8, 376.1),
-        (391.9, 354.6, 489.4, 376.1),
-        (489.5, 354.6, 587.0, 376.1),
-    ]
-    for box, part in zip(mother_boxes, mother_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=8.8, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [
+            (294.4, 354.6, 391.8, 376.1),
+            (391.9, 354.6, 489.4, 376.1),
+            (489.5, 354.6, 587.0, 376.1),
+        ],
+        str(values.get("mother_name") or ""),
+        fontsize=8.8,
+    )
 
     mother_aad = _clean_digits(str(values.get("mother_aadhaar") or ""), 12)
     if mother_aad:
-        _draw_digit_boxes(p1, [(aad_x[i], 376.2, aad_x[i + 1], 396.0) for i in range(12)], mother_aad, fontsize=9.2, clear_bg=False)
+        _draw_digit_boxes(
+            p1,
+            _edge_boxes(aad_x, 376.2, 396.0),
+            mother_aad,
+            fontsize=9.2,
+            clear_bg=False,
+        )
 
     m_mob = _clean_digits(str(values.get("mother_mobile") or ""), 10)
     if m_mob:
-        m_mob_boxes = [(mob_edges[i], 397.0, mob_edges[i + 1], 417.5) for i in range(10)]
-        _draw_digit_boxes(p1, m_mob_boxes, m_mob, fontsize=9.2, clear_bg=False)
+        _draw_digit_boxes(
+            p1, _edge_boxes(mob_edges[:11], 397.0, 417.5), m_mob, fontsize=9.2, clear_bg=False
+        )
     m_email = str(values.get("mother_email") or "").strip()
     if m_email:
         _draw_left_text(p1, (298.0, 419.0, 585.0, 433.5), m_email, fontsize=8.5)
@@ -474,19 +552,33 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         if taluk:
             _draw_left_text(p1, (362.0, y_base + 64.0, 426.0, y_base + 79.0), taluk, fontsize=8.2)
         if district:
-            _draw_left_text(p1, (486.0, y_base + 64.0, 586.0, y_base + 79.0), district, fontsize=8.0)
+            _draw_left_text(
+                p1, (486.0, y_base + 64.0, 586.0, y_base + 79.0), district, fontsize=8.0
+            )
         if state:
             _draw_left_text(p1, (345.0, y_base + 81.0, 425.0, y_base + 96.0), state, fontsize=8.2)
         if pincode:
             _draw_digit_boxes(p1, pin_boxes, pincode, fontsize=8.8, clear_bg=False)
 
-    pin_6 = [(489.0, 515.5, 505.8, 528.7), (505.3, 515.5, 522.1, 528.7), (521.8, 515.5, 538.6, 528.7),
-             (538.0, 515.5, 554.8, 528.7), (554.5, 515.5, 571.3, 528.7), (570.8, 515.5, 587.6, 528.7)]
+    pin_6 = [
+        (489.0, 515.5, 505.8, 528.7),
+        (505.3, 515.5, 522.1, 528.7),
+        (521.8, 515.5, 538.6, 528.7),
+        (538.0, 515.5, 554.8, 528.7),
+        (554.5, 515.5, 571.3, 528.7),
+        (570.8, 515.5, 587.6, 528.7),
+    ]
     _fill_addr_block(433.0, pin_6)
 
     perm_same = str(values.get("permanent_address_same") or "Yes").strip().lower() != "no"
-    pin_7 = [(488.8, 612.2, 505.6, 625.4), (505.1, 612.2, 521.9, 625.4), (521.6, 612.2, 538.4, 625.4),
-             (537.8, 612.2, 554.6, 625.4), (554.3, 612.2, 571.1, 625.4), (570.6, 612.2, 587.4, 625.4)]
+    pin_7 = [
+        (488.8, 612.2, 505.6, 625.4),
+        (505.1, 612.2, 521.9, 625.4),
+        (521.6, 612.2, 538.4, 625.4),
+        (537.8, 612.2, 554.6, 625.4),
+        (554.3, 612.2, 571.1, 625.4),
+        (570.6, 612.2, 587.4, 625.4),
+    ]
     if perm_same:
         _fill_addr_block(529.0, pin_7)
     else:
@@ -517,8 +609,14 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_left_text(p1, (486.0, 759.0, 586.0, 774.0), district, fontsize=8.0)
         _draw_left_text(p1, (346.0, 770.0, 424.0, 785.0), state, fontsize=8.0)
         if pincode:
-            pin_8 = [(489.2, 778.1, 506.0, 791.3), (505.6, 778.1, 522.4, 791.3), (522.1, 778.1, 538.9, 791.3),
-                     (538.3, 778.1, 555.1, 791.3), (554.8, 778.1, 571.6, 791.3), (571.1, 778.1, 587.9, 791.3)]
+            pin_8 = [
+                (489.2, 778.1, 506.0, 791.3),
+                (505.6, 778.1, 522.4, 791.3),
+                (522.1, 778.1, 538.9, 791.3),
+                (538.3, 778.1, 555.1, 791.3),
+                (554.8, 778.1, 571.6, 791.3),
+                (571.1, 778.1, 587.9, 791.3),
+            ]
             _draw_digit_boxes(p1, pin_8, pincode, fontsize=8.8, clear_bg=False)
 
     # 9. Statistical Information (Page 1 right side)
@@ -531,8 +629,14 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
     if state:
         _draw_left_text(p1, (695.0, 246.0, 920.0, 262.0), state, fontsize=9.0)
     if pincode:
-        pin_10 = [(1004.0, 245.2, 1025.8, 263.6), (1025.4, 245.2, 1047.1, 263.6), (1047.0, 245.2, 1068.7, 263.6),
-                  (1068.7, 245.2, 1090.3, 263.6), (1090.2, 245.2, 1111.9, 263.6), (1111.7, 245.2, 1133.4, 263.6)]
+        pin_10 = [
+            (1004.0, 245.2, 1025.8, 263.6),
+            (1025.4, 245.2, 1047.1, 263.6),
+            (1047.0, 245.2, 1068.7, 263.6),
+            (1068.7, 245.2, 1090.3, 263.6),
+            (1090.2, 245.2, 1111.9, 263.6),
+            (1111.7, 245.2, 1133.4, 263.6),
+        ]
         _draw_digit_boxes(p1, pin_10, pincode, fontsize=9.5, clear_bg=False)
 
     rel = str(values.get("religion") or "").strip()
@@ -540,13 +644,21 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_left_text(p1, (802.0, 315.0, 868.0, 332.0), rel, fontsize=8.8)
         _draw_left_text(p1, (1058.0, 315.0, 1132.0, 332.0), rel, fontsize=8.8)
     if values.get("father_education"):
-        _draw_left_text(p1, (868.0, 346.0, 1132.0, 362.0), str(values["father_education"]), fontsize=8.8)
+        _draw_left_text(
+            p1, (868.0, 346.0, 1132.0, 362.0), str(values["father_education"]), fontsize=8.8
+        )
     if values.get("mother_education"):
-        _draw_left_text(p1, (868.0, 366.0, 1132.0, 382.0), str(values["mother_education"]), fontsize=8.8)
+        _draw_left_text(
+            p1, (868.0, 366.0, 1132.0, 382.0), str(values["mother_education"]), fontsize=8.8
+        )
     if values.get("father_occupation"):
-        _draw_left_text(p1, (815.0, 384.0, 1132.0, 400.0), str(values["father_occupation"]), fontsize=8.8)
+        _draw_left_text(
+            p1, (815.0, 384.0, 1132.0, 400.0), str(values["father_occupation"]), fontsize=8.8
+        )
     if values.get("mother_occupation"):
-        _draw_left_text(p1, (815.0, 403.0, 1132.0, 419.0), str(values["mother_occupation"]), fontsize=8.8)
+        _draw_left_text(
+            p1, (815.0, 403.0, 1132.0, 419.0), str(values["mother_occupation"]), fontsize=8.8
+        )
 
     del_att = str(values.get("delivery_attention") or "").lower()
     att_boxes = [
@@ -571,22 +683,26 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_checkmark(p1, (1077.7, 642.8, 1091.9, 655.1))
 
     if values.get("birth_weight_kg"):
-        _draw_left_text(p1, (900.0, 686.0, 1020.0, 704.0), f"{values['birth_weight_kg']} kg", fontsize=9.0)
+        _draw_left_text(
+            p1, (900.0, 686.0, 1020.0, 704.0), f"{values['birth_weight_kg']} kg", fontsize=9.0
+        )
 
-    # 10. Page 2: Informant Details (Item 9) & Declaration (Signature left blank for physical sign!)
-    inf_parts = _split_name_3(str(values.get("informant_name") or ""))
-    inf_boxes = [
-        (827.2, 130.7, 924.7, 154.2),
-        (924.2, 130.4, 1022.3, 154.1),
-        (1022.4, 130.6, 1119.8, 154.8),
-    ]
-    for box, part in zip(inf_boxes, inf_parts):
-        if part:
-            _draw_centered_text(p2, box, part.upper(), fontsize=8.8, clear_bg=True)
+    # 10. Page 2: Informant Details (Item 9) & Declaration (Signature blank for physical sign!)
+    _fill_name_boxes(
+        p2,
+        [
+            (827.2, 130.7, 924.7, 154.2),
+            (924.2, 130.4, 1022.3, 154.1),
+            (1022.4, 130.6, 1119.8, 154.8),
+        ],
+        str(values.get("informant_name") or ""),
+        fontsize=8.8,
+    )
 
     inf_aad = _clean_digits(str(values.get("informant_aadhaar") or ""), 12)
     if inf_aad:
-        _draw_left_text(p2, (830.0, 159.0, 1115.0, 173.0), " ".join(inf_aad[i:i+4] for i in range(0, 12, 4)), fontsize=9.0)
+        aad_fmt = " ".join(inf_aad[i : i + 4] for i in range(0, 12, 4))
+        _draw_left_text(p2, (830.0, 159.0, 1115.0, 173.0), aad_fmt, fontsize=9.0)
     inf_mob = _clean_digits(str(values.get("informant_mobile") or ""), 10)
     if inf_mob:
         _draw_left_text(p2, (830.0, 175.0, 1115.0, 190.0), inf_mob, fontsize=9.2)
@@ -605,15 +721,23 @@ def _fill_ejanma_form1_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_left_text(p2, (1018.0, 264.0, 1120.0, 276.0), district, fontsize=8.0)
         _draw_left_text(p2, (880.0, 278.0, 956.0, 291.0), state, fontsize=8.0)
         if pincode:
-            pin_9 = [(1021.4, 278.9, 1038.2, 292.1), (1037.8, 278.9, 1054.6, 292.1), (1054.2, 278.9, 1071.0, 292.1),
-                     (1070.4, 278.9, 1087.2, 292.1), (1087.0, 278.9, 1103.8, 292.1), (1103.3, 278.9, 1120.1, 292.1)]
+            pin_9 = [
+                (1021.4, 278.9, 1038.2, 292.1),
+                (1037.8, 278.9, 1054.6, 292.1),
+                (1054.2, 278.9, 1071.0, 292.1),
+                (1070.4, 278.9, 1087.2, 292.1),
+                (1087.0, 278.9, 1103.8, 292.1),
+                (1103.3, 278.9, 1120.1, 292.1),
+            ]
             _draw_digit_boxes(p2, pin_9, pincode, fontsize=8.8, clear_bg=False)
 
-    # Tick declaration box & put today's date; Signature box left blank for user to print & sign!
+    # Tick declaration box & set today's date; Signature left blank for user to print & sign!
     _draw_checkmark(p2, (700.3, 294.2, 711.2, 304.0))
-    _draw_left_text(p2, (675.0, 378.0, 775.0, 392.0), date.today().strftime("%d-%m-%Y"), fontsize=9.0)
+    _draw_left_text(
+        p2, (675.0, 378.0, 775.0, 392.0), date.today().strftime("%d-%m-%Y"), fontsize=9.0
+    )
 
-    out = doc.tobytes()
+    out = bytes(doc.tobytes())
     doc.close()
     return out
 
@@ -650,24 +774,35 @@ def _fill_ejanma_form2_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_digit_boxes(p2, p2_dod_boxes, dod_dmy, fontsize=9.5, clear_bg=True)
 
     # 2. Deceased Name, Aadhaar, DOB, Age
-    dec_parts = _split_name_3(str(values.get("deceased_name") or ""))
-    dec_boxes = [(295.7, 175.9, 394.0, 209.4), (393.6, 176.3, 491.9, 209.4), (491.4, 176.5, 585.5, 209.4)]
-    for box, part in zip(dec_boxes, dec_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=9.0, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [
+            (295.7, 175.9, 394.0, 209.4),
+            (393.6, 176.3, 491.9, 209.4),
+            (491.4, 176.5, 585.5, 209.4),
+        ],
+        str(values.get("deceased_name") or ""),
+        fontsize=9.0,
+    )
 
     dec_aad = _clean_digits(str(values.get("deceased_aadhaar") or ""), 12)
     if dec_aad:
-        aad_2_boxes = [(325.3 + i * 18.9, 209.4, 325.3 + (i + 1) * 18.9, 229.2) for i in range(12)]
-        _draw_digit_boxes(p1, aad_2_boxes, dec_aad, fontsize=9.2, clear_bg=False)
+        _draw_digit_boxes(
+            p1, _grid_boxes(325.3, 209.4, 18.9, 229.2, 12), dec_aad, fontsize=9.2, clear_bg=False
+        )
 
     dec_dob = _normalize_dmy(str(values.get("deceased_dob") or ""))
     if dec_dob:
-        dob_2_boxes = [(349.0 + idx * 18.9, 231.0, 349.0 + (idx + 1) * 18.9, 250.8) for idx in (0, 1, 3, 4, 6, 7, 8, 9)]
+        dob_2_boxes = [
+            (349.0 + idx * 18.9, 231.0, 349.0 + (idx + 1) * 18.9, 250.8)
+            for idx in (0, 1, 3, 4, 6, 7, 8, 9)
+        ]
         _draw_digit_boxes(p1, dob_2_boxes, dec_dob, fontsize=9.0, clear_bg=True)
 
     if values.get("deceased_age"):
-        _draw_left_text(p1, (300.0, 255.0, 480.0, 274.0), str(values["deceased_age"]), fontsize=9.5)
+        _draw_left_text(
+            p1, (300.0, 255.0, 480.0, 274.0), str(values["deceased_age"]), fontsize=9.5
+        )
 
     # 3. Sex
     sex = str(values.get("sex") or "").strip()
@@ -682,25 +817,25 @@ def _fill_ejanma_form2_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
             _draw_checkmark(p2, (239.8, 306.6, 258.0, 318.6))
 
     # 4. Mother's Name
-    m_parts = _split_name_3(str(values.get("mother_name") or ""))
-    m_boxes = [(295.7, 314.9, 391.6, 346.2), (391.6, 315.2, 491.4, 346.2), (491.4, 315.2, 585.5, 346.2)]
-    for box, part in zip(m_boxes, m_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=8.8, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [(295.7, 314.9, 391.6, 346.2), (391.6, 315.2, 491.4, 346.2), (491.4, 315.2, 585.5, 346.2)],
+        str(values.get("mother_name") or ""),
+    )
 
     # 5. Father's Name
-    f_parts = _split_name_3(str(values.get("father_name") or ""))
-    f_boxes = [(295.4, 403.4, 394.2, 436.9), (393.6, 403.4, 491.4, 436.9), (491.4, 403.8, 585.5, 436.9)]
-    for box, part in zip(f_boxes, f_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=8.8, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [(295.4, 403.4, 394.2, 436.9), (393.6, 403.4, 491.4, 436.9), (491.4, 403.8, 585.5, 436.9)],
+        str(values.get("father_name") or ""),
+    )
 
     # 6. Spouse Name
-    s_parts = _split_name_3(str(values.get("spouse_name") or ""))
-    s_boxes = [(295.4, 498.0, 394.0, 532.0), (394.0, 498.0, 491.4, 532.0), (491.4, 498.0, 585.5, 532.0)]
-    for box, part in zip(s_boxes, s_parts):
-        if part:
-            _draw_centered_text(p1, box, part.upper(), fontsize=8.8, clear_bg=True)
+    _fill_name_boxes(
+        p1,
+        [(295.4, 498.0, 394.0, 532.0), (394.0, 498.0, 491.4, 532.0), (491.4, 498.0, 585.5, 532.0)],
+        str(values.get("spouse_name") or ""),
+    )
 
     # 7 & 8. Addresses
     h_no, loc = _split_address_parts(str(values.get("house_no") or ""))
@@ -767,7 +902,9 @@ def _fill_ejanma_form2_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_checkmark(p1, (806.5, 490.6, 822.8, 500.9))
 
     if values.get("cause_of_death"):
-        _draw_left_text(p1, (875.0, 526.0, 1125.0, 544.0), str(values["cause_of_death"]), fontsize=8.8)
+        _draw_left_text(
+            p1, (875.0, 526.0, 1125.0, 544.0), str(values["cause_of_death"]), fontsize=8.8
+        )
 
     # 9. Page 2: Place of Death
     pod_type = str(values.get("place_of_death_type") or "").lower()
@@ -793,24 +930,35 @@ def _fill_ejanma_form2_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_left_text(p2, (1076.0, 234.0, 1130.0, 247.0), district, fontsize=7.4)
         _draw_left_text(p2, (900.0, 255.0, 956.0, 267.0), state, fontsize=7.8)
         if pincode:
-            p2_pod_pin = [(1012.9 + i * 18.8, 246.6, 1012.9 + (i + 1) * 18.8, 263.5) for i in range(6)]
-            _draw_digit_boxes(p2, p2_pod_pin, pincode, fontsize=8.6, clear_bg=False)
+            _draw_digit_boxes(
+                p2,
+                _grid_boxes(1012.9, 246.6, 18.8, 263.5, 6),
+                pincode,
+                fontsize=8.6,
+                clear_bg=False,
+            )
 
     # 10. Page 2: Informant Details
-    inf_parts = _split_name_3(str(values.get("informant_name") or ""))
-    inf_boxes = [(842.0, 267.6, 937.6, 299.6), (937.6, 267.6, 1035.2, 299.6), (1034.6, 268.0, 1130.0, 299.6)]
-    for box, part in zip(inf_boxes, inf_parts):
-        if part:
-            _draw_centered_text(p2, box, part.upper(), fontsize=8.8, clear_bg=True)
+    _fill_name_boxes(
+        p2,
+        [
+            (842.0, 267.6, 937.6, 299.6),
+            (937.6, 267.6, 1035.2, 299.6),
+            (1034.6, 268.0, 1130.0, 299.6),
+        ],
+        str(values.get("informant_name") or ""),
+    )
 
     inf_aad = _clean_digits(str(values.get("informant_aadhaar") or ""), 12)
     if inf_aad:
-        inf_aad_boxes = [(870.0 + i * 18.7, 299.6, 870.0 + (i + 1) * 18.7, 322.8) for i in range(12)]
-        _draw_digit_boxes(p2, inf_aad_boxes, inf_aad, fontsize=8.8, clear_bg=False)
+        _draw_digit_boxes(
+            p2, _grid_boxes(870.0, 299.6, 18.7, 322.8, 12), inf_aad, fontsize=8.8, clear_bg=False
+        )
     inf_mob = _clean_digits(str(values.get("informant_mobile") or ""), 10)
     if inf_mob:
-        inf_mob_boxes = [(893.4 + i * 18.7, 323.4, 893.4 + (i + 1) * 18.7, 342.5) for i in range(10)]
-        _draw_digit_boxes(p2, inf_mob_boxes, inf_mob, fontsize=8.8, clear_bg=False)
+        _draw_digit_boxes(
+            p2, _grid_boxes(893.4, 323.4, 18.7, 342.5, 10), inf_mob, fontsize=8.8, clear_bg=False
+        )
     inf_email = str(values.get("informant_email") or "").strip()
     if inf_email:
         _draw_left_text(p2, (845.0, 343.5, 1128.0, 360.0), inf_email, fontsize=8.8)
@@ -826,14 +974,21 @@ def _fill_ejanma_form2_pdf(pdf_path: Path, values: dict[str, Any]) -> bytes:
         _draw_left_text(p2, (1010.0, 427.5, 1128.0, 441.0), district, fontsize=8.0)
         _draw_left_text(p2, (892.0, 440.5, 960.0, 454.0), state, fontsize=8.0)
         if pincode:
-            inf_pin = [(1012.9 + i * 18.8, 443.6, 1012.9 + (i + 1) * 18.8, 460.7) for i in range(6)]
-            _draw_digit_boxes(p2, inf_pin, pincode, fontsize=8.6, clear_bg=False)
+            _draw_digit_boxes(
+                p2,
+                _grid_boxes(1012.9, 443.6, 18.8, 460.7, 6),
+                pincode,
+                fontsize=8.6,
+                clear_bg=False,
+            )
 
     # Tick Declaration checkbox & set Date; leave Informant Signature blank for print & sign!
     _draw_checkmark(p2, (725.5, 464.2, 739.8, 475.4))
-    _draw_left_text(p2, (675.0, 601.0, 775.0, 616.0), date.today().strftime("%d-%m-%Y"), fontsize=9.0)
+    _draw_left_text(
+        p2, (675.0, 601.0, 775.0, 616.0), date.today().strftime("%d-%m-%Y"), fontsize=9.0
+    )
 
-    out = doc.tobytes()
+    out = bytes(doc.tobytes())
     doc.close()
     return out
 
@@ -861,49 +1016,45 @@ def _render_verified_form_pdf(
         language=language,
     )
 
-    section_titles = {
-        "general": "General Application Details / ಸಾಮಾನ್ಯ ವಿವರಗಳು" if is_kn else "Section A: Application Details",
-        "part1": "Part-1: General Owner & Property Details" if not is_kn else "ಭಾಗ-1: ಮಾಲೀಕರು ಮತ್ತು ಆಸ್ತಿ ವಿವರಗಳು",
-        "part2": "Part-2: Property Classification & Land Details" if not is_kn else "ಭಾಗ-2: ಆಸ್ತಿ ವರ್ಗೀಕರಣ ಮತ್ತು ಭೂಮಿ ವಿವರ",
-        "part3": "Part-3: Building & Floor Metrics (for SAS Computation)" if not is_kn else "ಭಾಗ-3: ಕಟ್ಟಡ ಮತ್ತು ಮಹಡಿ ವಿವರಗಳು",
-        "applicant": "Section B: Applicant / Proprietor Details" if not is_kn else "ವಿಭಾಗ B: ಅರ್ಜಿದಾರರ ವಿವರಗಳು",
-        "business": "Section C: Business / Trade Category Details" if not is_kn else "ವಿಭಾಗ C: ವ್ಯಾಪಾರದ ವಿವರಗಳು",
-        "premises": "Section D: Premises & Property Tax Details" if not is_kn else "ವಿಭಾಗ D: ಅಂಗಡಿ ಸ್ಥಳದ ವಿವರಗಳು",
-        "legal": "Part-1: Legal Information" if not is_kn else "ಭಾಗ-1: ಕಾನೂನು ಮಾಹಿತಿ",
-        "address": "Address Details" if not is_kn else "ವಿಳಾಸ ವಿವರಗಳು",
-        "place": "Place of Event" if not is_kn else "ಘಟನೆಯ ಸ್ಥಳ",
-        "informant": "Informant Details" if not is_kn else "ಮಾಹಿತಿದಾರರ ವಿವರಗಳು",
-        "statistical": "Part-2: Statistical Information" if not is_kn else "ಭಾಗ-2: ಸಾಂಖ್ಯಿಕ ಮಾಹಿತಿ",
-    }
-
     grouped: dict[str, list[tuple[str, str]]] = {}
+    blank_html = '<span class="blank-line">____________________________</span>'
     for f in spec.fields:
         raw_val = str(values.get(f.key) or "").strip()
-        disp_val = _esc(raw_val) if raw_val else '<span class="blank-line">____________________________</span>'
+        disp_val = _esc(raw_val) if raw_val else blank_html
         lbl = f.label_kn if is_kn else f.label
         grouped.setdefault(f.section, []).append((_esc(lbl), disp_val))
 
     sections_html: list[str] = []
     for sec_key, rows in grouped.items():
-        sec_hdr = section_titles.get(sec_key, sec_key.title())
+        pair = _SECTION_TITLES.get(sec_key)
+        sec_hdr = pair[1 if is_kn else 0] if pair else sec_key.title()
         tr_html = "".join(
             f"<tr><td class='lbl'>{lbl}</td><td class='val'>{val}</td></tr>"
             for lbl, val in rows
         )
-        sections_html.append(f"<div class='sec-title'>{_esc(sec_hdr)}</div><table class='grid'>{tr_html}</table>")
+        sections_html.append(
+            f"<div class='sec-title'>{_esc(sec_hdr)}</div><table class='grid'>{tr_html}</table>"
+        )
 
     enclosures_html = ""
     if spec.enclosures:
         items = "".join(f"<p>&#9744; &nbsp;{_esc(enc)}</p>" for enc in spec.enclosures)
         enc_hdr = "Required Enclosures Checklist" if not is_kn else "ಲಗತ್ತಿಸಬೇಕಾದ ದಾಖಲೆಗಳ ಪಟ್ಟಿ"
-        enclosures_html = f"<div class='sec-title'>{enc_hdr}</div><div class='checklist'>{items}</div>"
+        enclosures_html = (
+            f"<div class='sec-title'>{enc_hdr}</div><div class='checklist'>{items}</div>"
+        )
 
     decl_hdr = "Declaration &amp; Verification" if not is_kn else "ಘೋಷಣೆ ಮತ್ತು ದೃಢೀಕರಣ"
     decl_body = (
-        "I hereby declare that the particulars furnished above are true, complete, and correct to the best of my knowledge and belief. "
-        "I undertake to abide by the rules and bylaws of the Mangaluru City Corporation and submit original supporting documents for verification when required."
+        "I hereby declare that the particulars furnished above are true, complete, and correct "
+        "to the best of my knowledge and belief. I undertake to abide by the rules and bylaws of "
+        "the Mangaluru City Corporation and submit original supporting documents for verification "
+        "when required."
         if not is_kn
-        else "ಮೇಲೆ ನೀಡಿರುವ ಎಲ್ಲಾ ವಿವರಗಳು ನನ್ನ ತಿಳುವಳಿಕೆ ಮತ್ತು ನಂಬಿಕೆಯಂತೆ ಸತ್ಯವಾಗಿವೆ ಎಂದು ಈ ಮೂಲಕ ಘೋಷಿಸುತ್ತೇನೆ."
+        else (
+            "ಮೇಲೆ ನೀಡಿರುವ ಎಲ್ಲಾ ವಿವರಗಳು ನನ್ನ ತಿಳುವಳಿಕೆ ಮತ್ತು ನಂಬಿಕೆಯಂತೆ ಸತ್ಯವಾಗಿವೆ ಎಂದು "
+            "ಈ ಮೂಲಕ ಘೋಷಿಸುತ್ತೇನೆ."
+        )
     )
     sig_label = "Signature of the Applicant" if not is_kn else "ಅರ್ಜಿದಾರರ ಸಹಿ"
     today_str = date.today().strftime("%d-%m-%Y")
@@ -932,21 +1083,26 @@ def _render_verified_form_pdf(
             <td style="width:45%; text-align:center;">
               <div style="height:34px;"></div>
               <div class="sig-box">{sig_label}</div>
-              <div style="font-size:8.4pt; color:#334155; margin-top:2px;">Name: {applicant_print}</div>
+              <div style="font-size:8.4pt; color:#334155; margin-top:2px;">
+                Name: {applicant_print}
+              </div>
             </td>
           </tr>
         </table>
       </div>
       <div class="footer-note">
-        Submission Office: Mangaluru City Corporation Head Office, M.G. Road, Lalbagh, Mangaluru - 575003
-        (Mon-Fri 10:00 AM - 5:00 PM) &nbsp;|&nbsp; Generated as a Print-and-Sign Verified Draft.
+        Submission Office: Mangaluru City Corporation Head Office, M.G. Road, Lalbagh,
+        Mangaluru - 575003 (Mon-Fri 10:00 AM - 5:00 PM) &nbsp;|&nbsp;
+        Generated as a Print-and-Sign Verified Draft.
       </div>
     </body></html>
     """
     return _story_to_pdf_bytes(body)
 
 
-def get_blank_form_pdf(form_id: str, data_dir: str | Path, *, language: str = "en") -> tuple[bytes, str]:
+def get_blank_form_pdf(
+    form_id: str, data_dir: str | Path, *, language: str = "en"
+) -> tuple[bytes, str]:
     """Return (pdf_bytes, filename) for a blank official form."""
     spec = FORMS_CATALOG.get(form_id)
     if spec is None:
@@ -965,7 +1121,7 @@ def fill_official_form_pdf(
     *,
     language: str = "en",
 ) -> tuple[bytes, str]:
-    """Autofill an official form (overlaying actual govt PDF when available) and return (pdf_bytes, filename)."""
+    """Autofill an official form (overlaying actual govt PDF) and return (pdf_bytes, filename)."""
     spec = FORMS_CATALOG.get(form_id)
     if spec is None:
         raise KeyError(f"Unknown form_id: {form_id}")
@@ -1100,7 +1256,7 @@ def format_letter_text_deterministic(
         lines.extend(["Particulars of Application:", details_block, ""])
     lines.extend([
         "I kindly request your good office to verify the submitted details and process my request "
-        "at the earliest. Self-attested copies of the required supporting documents are enclosed herewith.",
+        "at the earliest. Self-attested copies of the required supporting documents are enclosed.",
         "",
         "Enclosures:",
         encl_block,
@@ -1154,14 +1310,18 @@ def generate_letter_pdf(
         language=language,
     )
 
-    # Render structured official letter paper if no custom edited text, or render cleanly from letter_text
+    # Render structured official letter paper, or parse custom edited letter_text cleanly
     if letter_text.strip():
         paragraphs = [p.strip() for p in re.split(r"\n{2,}", letter_text.strip()) if p.strip()]
-        # Strip trailing signature placeholder lines if we render a proper physical signature block below
+        # Strip trailing signature placeholder lines; rendered in formal signature block below
         cleaned_paras: list[str] = []
         for p in paragraphs:
             low_p = p.lower()
-            if "(signature of the applicant)" in low_p or "yours faithfully" in low_p or "ತಮ್ಮ ವಿಶ್ವಾಸಿ" in p:
+            if (
+                "(signature of the applicant)" in low_p
+                or "yours faithfully" in low_p
+                or "ತಮ್ಮ ವಿಶ್ವಾಸಿ" in p
+            ):
                 continue
             cleaned_paras.append(p)
         body_html = "".join(
@@ -1176,11 +1336,17 @@ def generate_letter_pdf(
             v = details.get(f.key)
             if v:
                 lbl = f.label_kn if is_kn else f.label
-                det_rows += f"<tr><td class='lbl'>{_esc(lbl)}</td><td class='val'>{_esc(v)}</td></tr>"
-        det_table = f"<table class='grid' style='margin:8px 0;'>{det_rows}</table>" if det_rows else ""
+                det_rows += (
+                    f"<tr><td class='lbl'>{_esc(lbl)}</td><td class='val'>{_esc(v)}</td></tr>"
+                )
+        det_table = (
+            f"<table class='grid' style='margin:8px 0;'>{det_rows}</table>" if det_rows else ""
+        )
         encl_items = "".join(f"<p>&#9744; &nbsp;{_esc(e)}</p>" for e in spec.enclosures)
         contact_line = " | ".join(
-            p for p in [f"Mobile: {phone}" if phone else "", f"Email: {email}" if email else ""] if p
+            p
+            for p in [f"Mobile: {phone}" if phone else "", f"Email: {email}" if email else ""]
+            if p
         )
         if is_kn:
             body_html = f"""
@@ -1208,13 +1374,15 @@ def generate_letter_pdf(
             </p>
             <p><b>ಮಾನ್ಯರೇ,</b></p>
             <p>
-              ಮೇಲ್ಕಂಡ ವಿಷಯಕ್ಕೆ ಸಂಬಂಧಿಸಿದಂತೆ, ನಾನು <b>{_esc(full_name)}</b>, {_esc(address)} ನಿವಾಸಿಯಾಗಿದ್ದು,
-              ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆಯ {_esc(spec.label_kn)} ಸೇವೆಯಡಿ <b>{_esc(req_type)}</b> ಕುರಿತು ಗೌರವಪೂರ್ವಕವಾಗಿ ಮನವಿ ಸಲ್ಲಿಸುತ್ತಿದ್ದೇನೆ.
+              ಮೇಲ್ಕಂಡ ವಿಷಯಕ್ಕೆ ಸಂಬಂಧಿಸಿದಂತೆ, ನಾನು <b>{_esc(full_name)}</b>, {_esc(address)} ನಿವಾಸಿ,
+              ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆಯ {_esc(spec.label_kn)} ಸೇವೆಯಡಿ <b>{_esc(req_type)}</b> ಕುರಿತು
+              ಗೌರವಪೂರ್ವಕವಾಗಿ ಮನವಿ ಸಲ್ಲಿಸುತ್ತಿದ್ದೇನೆ.
             </p>
             {f"<p>{_esc(reason)}</p>" if reason.strip() else ""}
             {det_table}
             <p>
-              ದಯವಿಟ್ಟು ಮೇಲಿನ ವಿವರಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ನನ್ನ ಅರ್ಜಿಯನ್ನು ಶೀಘ್ರದಲ್ಲಿ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕೆಂದು ವಿನಂತಿಸುತ್ತೇನೆ. ಅಗತ್ಯ ದಾಖಲೆಗಳ ಪ್ರತಿಗಳನ್ನು ಲಗತ್ತಿಸಿದ್ದೇನೆ.
+              ದಯವಿಟ್ಟು ಮೇಲಿನ ವಿವರಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ನನ್ನ ಅರ್ಜಿಯನ್ನು ಶೀಘ್ರದಲ್ಲಿ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕೆಂದು
+              ವಿನಂತಿಸುತ್ತೇನೆ. ಅಗತ್ಯ ದಾಖಲೆಗಳ ಪ್ರತಿಗಳನ್ನು ಲಗತ್ತಿಸಿದ್ದೇನೆ.
             </p>
             <div class="checklist">
               <p style="font-weight:bold; margin-bottom:3px;">ಲಗತ್ತುಗಳು (Enclosures):</p>
@@ -1244,7 +1412,7 @@ def generate_letter_pdf(
               {"<br/>".join(_esc(ln) for ln in spec.recipient_address.splitlines())}
             </p>
             <p style="background-color:#f4f7fc; border-left:3px solid #16336d; padding:5px 8px;">
-              <b>Subject:</b> {_esc(req_type)} ({_esc(spec.label)}) — Request for Necessary Action.
+              <b>Subject:</b> {_esc(req_type)} ({_esc(spec.label)}) — Request for Action.
             </p>
             <p><b>Respected Sir / Madam,</b></p>
             <p>
@@ -1255,11 +1423,13 @@ def generate_letter_pdf(
             {f"<p>{_esc(reason)}</p>" if reason.strip() else ""}
             {det_table}
             <p>
-              I kindly request your good office to verify the above particulars and process my application
-              at the earliest. Self-attested copies of the required supporting documents are enclosed herewith.
+              I kindly request your good office to verify the above particulars and process my
+              application early. Self-attested copies of required documents are enclosed herewith.
             </p>
             <div class="checklist">
-              <p style="font-weight:bold; margin-bottom:3px;">Enclosures (Tick attached documents):</p>
+              <p style="font-weight:bold; margin-bottom:3px;">
+                Enclosures (Tick attached documents):
+              </p>
               {encl_items}
             </div>
             <p style="margin-top:8px;">Thanking you,</p>
@@ -1289,8 +1459,8 @@ def generate_letter_pdf(
         </tr>
       </table>
       <div class="footer-note">
-        Submit at: {_esc(spec.recipient_title)}, Mangaluru City Corporation, M.G. Road, Lalbagh, Mangaluru - 575003.
-        &nbsp;|&nbsp; Print this verified draft and sign above before submission.
+        Submit at: {_esc(spec.recipient_title)}, Mangaluru City Corporation, M.G. Road, Lalbagh,
+        Mangaluru - 575003. &nbsp;|&nbsp; Print this verified draft and sign before submission.
       </div>
     </body></html>
     """

@@ -59,14 +59,26 @@ interface ChatMessage {
 const SESSION_KEY = "mcc_session_id";
 const LANG_KEY = "mcc_ui_lang";
 const AUTO_SPEAK_KEY = "mcc_auto_speak";
+const HISTORY_KEY = "mcc_chat_history";
+
+function createSessionId(): string {
+  return typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function persistChatHistory(items: ChatHistoryItem[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function getOrCreateSessionId(): string {
   const existing = localStorage.getItem(SESSION_KEY);
   if (existing) return existing;
-  const fresh =
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const fresh = createSessionId();
   localStorage.setItem(SESSION_KEY, fresh);
   return fresh;
 }
@@ -104,11 +116,10 @@ export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [letterModalOpen, setLetterModalOpen] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [voiceDraft, setVoiceDraft] = useState<string | null>(null);
   const [assistDraftValues, setAssistDraftValues] = useState<Record<string, string>>({});
   const [chatHistory, setChatHistory] = useState<ChatHistoryItem[]>(() => {
     try {
-      const raw = localStorage.getItem("mcc_chat_history");
+      const raw = localStorage.getItem(HISTORY_KEY);
       return raw ? (JSON.parse(raw) as ChatHistoryItem[]) : [];
     } catch {
       return [];
@@ -122,11 +133,7 @@ export function App() {
     setChatHistory((prev) => {
       const filtered = prev.filter((c) => c.id !== sessionId);
       const next = [{ id: sessionId, title }, ...filtered].slice(0, 20);
-      try {
-        localStorage.setItem("mcc_chat_history", JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
+      persistChatHistory(next);
       return next;
     });
   }, [messages, sessionId]);
@@ -349,10 +356,7 @@ export function App() {
 
   const handleNewChat = useCallback(async () => {
     playback.stop();
-    const fresh =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const fresh = createSessionId();
     localStorage.setItem(SESSION_KEY, fresh);
     setMessages([]);
     setAssistDraftValues({});
@@ -381,11 +385,7 @@ export function App() {
     (id: string) => {
       setChatHistory((prev) => {
         const next = prev.filter((c) => c.id !== id);
-        try {
-          localStorage.setItem("mcc_chat_history", JSON.stringify(next));
-        } catch {
-          // ignore storage errors
-        }
+        persistChatHistory(next);
         return next;
       });
       void deleteSession(id).catch(() => { });
@@ -611,8 +611,6 @@ export function App() {
           liveTranscript={recorder.liveTranscript}
           onToggleVoice={() => void handleToggleVoice()}
           onSend={(txt) => void handleSend(txt)}
-          prefillText={voiceDraft}
-          onPrefillConsumed={() => setVoiceDraft(null)}
         />
         <LetterGeneratorModal
           open={letterModalOpen}

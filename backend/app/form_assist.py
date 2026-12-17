@@ -114,7 +114,7 @@ def is_explicit_form_or_letter_request(
     Returns (kind: 'form' | 'letter' | None, service_key_or_none).
     """
     clean = message.strip()
-    # Ignore questions asking *how* to get/about forms when asking a general question unless clearly asking to get/fill/draft
+    # Ignore questions asking *how* to get forms unless clearly requesting to obtain/fill/draft
     has_form = bool(_FORM_REQ_RE.search(clean))
     has_letter = bool(_LETTER_REQ_RE.search(clean))
     if not has_form and not has_letter:
@@ -160,7 +160,10 @@ def build_service_forms_payload(
     prompt = (
         "ಅಧಿಕೃತ ಅರ್ಜಿ ನಮೂನೆ ಅಥವಾ ಅರ್ಜಿ ಪತ್ರವನ್ನು ಭರ್ತಿ ಮಾಡಲು ನಿಮಗೆ ಸಹಾಯ ಬೇಕೇ?"
         if is_kn
-        else "Do you need assistance in filling it? I can ask for your details, autofill the draft, and give you a downloadable print-and-sign PDF."
+        else (
+            "Do you need assistance in filling it? I can ask for your details, "
+            "autofill the draft, and give you a downloadable print-and-sign PDF."
+        )
     )
     return items, prompt
 
@@ -170,11 +173,39 @@ def get_target_fields(mode: str, service_key: str, form_id: str | None) -> list[
     if mode == "letter":
         spec = LETTER_SPECS.get(service_key, LETTER_SPECS["general"])
         common = [
-            FormFieldSpec(key="full_name", label="Applicant Full Name", label_kn="ಅರ್ಜಿದಾರರ ಪೂರ್ಣ ಹೆಸರು", required=True),
-            FormFieldSpec(key="address", label="Applicant Residential Address", label_kn="ಅರ್ಜಿದಾರರ ವಿಳಾಸ", required=True),
-            FormFieldSpec(key="phone", label="Mobile Number", label_kn="ಮೊಬೈಲ್ ಸಂಖ್ಯೆ", field_type="tel", required=True),
-            FormFieldSpec(key="email", label="Email ID (optional)", label_kn="ಇ-ಮೇಲ್", field_type="email", required=False),
-            FormFieldSpec(key="reason", label="Brief Reason / Request Summary", label_kn="ಅರ್ಜಿಯ ಕಾರಣ", field_type="textarea", required=True),
+            FormFieldSpec(
+                key="full_name",
+                label="Applicant Full Name",
+                label_kn="ಅರ್ಜಿದಾರರ ಪೂರ್ಣ ಹೆಸರು",
+                required=True,
+            ),
+            FormFieldSpec(
+                key="address",
+                label="Applicant Residential Address",
+                label_kn="ಅರ್ಜಿದಾರರ ವಿಳಾಸ",
+                required=True,
+            ),
+            FormFieldSpec(
+                key="phone",
+                label="Mobile Number",
+                label_kn="ಮೊಬೈಲ್ ಸಂಖ್ಯೆ",
+                field_type="tel",
+                required=True,
+            ),
+            FormFieldSpec(
+                key="email",
+                label="Email ID (optional)",
+                label_kn="ಇ-ಮೇಲ್",
+                field_type="email",
+                required=False,
+            ),
+            FormFieldSpec(
+                key="reason",
+                label="Brief Reason / Request Summary",
+                label_kn="ಅರ್ಜಿಯ ಕಾರಣ",
+                field_type="textarea",
+                required=True,
+            ),
         ]
         return common + list(spec.fields)
     fspec = FORMS_CATALOG.get(form_id or _PRIMARY_FORM_BY_SERVICE.get(service_key, ""))
@@ -226,7 +257,14 @@ def _extract_deterministic_fields(
     aad_m = re.search(r"\b(\d{4}[\s-]?\d{4}[\s-]?\d{4})\b", raw_message)
     if aad_m:
         digits = re.sub(r"\D", "", aad_m.group(1))
-        for ak in ("aadhaar_no", "informant_aadhaar", "father_aadhaar", "mother_aadhaar", "deceased_aadhaar"):
+        aad_keys = (
+            "aadhaar_no",
+            "informant_aadhaar",
+            "father_aadhaar",
+            "mother_aadhaar",
+            "deceased_aadhaar",
+        )
+        for ak in aad_keys:
             if ak in keys and ak not in out:
                 out[ak] = digits
                 break
@@ -245,55 +283,25 @@ def _extract_deterministic_fields(
     return out
 
 
-def start_assist_session(
+def _resolve_target_name(service_key: str, form_id: str | None, *, is_kn: bool) -> str:
+    if form_id and form_id in FORMS_CATALOG:
+        return FORMS_CATALOG[form_id].title_kn if is_kn else FORMS_CATALOG[form_id].title
+    spec = LETTER_SPECS.get(service_key, LETTER_SPECS["general"])
+    return f"{spec.label_kn} ಅರ್ಜಿ ಪತ್ರ" if is_kn else f"{spec.label} Application Letter"
+
+
+def _build_assist_meta(
     *,
-    service_key: str,
     mode: str,
-    language: str = "en",
-) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """Initialize guided form/letter filling state and produce the first detail-request prompt."""
-    form_id = _PRIMARY_FORM_BY_SERVICE.get(service_key) if mode == "form" else None
-    fields = get_target_fields(mode, service_key, form_id)
-    req_fields = [f for f in fields if f.required]
-    batch = req_fields[:5]
-    is_kn = language == "kn"
-
-    target_name = (
-        (FORMS_CATALOG[form_id].title_kn if is_kn else FORMS_CATALOG[form_id].title)
-        if form_id and form_id in FORMS_CATALOG
-        else (
-            f"{LETTER_SPECS.get(service_key, LETTER_SPECS['general']).label_kn} ಅರ್ಜಿ ಪತ್ರ"
-            if is_kn
-            else f"{LETTER_SPECS.get(service_key, LETTER_SPECS['general']).label} Application Letter"
-        )
-    )
-
-    lines = "\n".join(
-        f"{i}. **{f.label_kn if is_kn else f.label}**"
-        + (f" (e.g., {f.placeholder})" if f.placeholder else "")
-        for i, f in enumerate(batch, 1)
-    )
-    if is_kn:
-        reply = (
-            f"ಖಂಡಿತ! **{target_name}** ಅನ್ನು ಭರ್ತಿ ಮಾಡಲು ನಾನು ಸಹಾಯ ಮಾಡುತ್ತೇನೆ.\n\n"
-            f"ದಯವಿಟ್ಟು ಈ ವಿವರಗಳನ್ನು ಟೈಪ್ ಮಾಡಿ (ಅಥವಾ ಕೆಳಗಿನ ಫಾರ್ಮ್‌ನಲ್ಲಿ ನೇರವಾಗಿ ಭರ್ತಿ ಮಾಡಿ):\n{lines}\n\n"
-            "ನೀವು ವಿವರಗಳನ್ನು ಹಂಚಿಕೊಂಡ ನಂತರ, ನಾನು ಮುದ್ರಣ ಮತ್ತು ಸಹಿಗೆ ಸಿದ್ಧವಾದ PDF ಅನ್ನು ತಯಾರಿಸುತ್ತೇನೆ."
-        )
-    else:
-        reply = (
-            f"I'd be happy to help you fill out the **{target_name}**.\n\n"
-            f"Please share the following details (you can type them together in one message, or use the quick-fill fields below):\n{lines}\n\n"
-            "Once your details are ready, I will autofill everything into a downloadable print-and-sign PDF draft."
-        )
-
-    assist_state = {
-        "mode": mode,
-        "service": service_key,
-        "form_id": form_id,
-        "collected_keys": [],
-        "ready": False,
-    }
-    meta = {
+    service_key: str,
+    form_id: str | None,
+    target_name: str,
+    fields: list[FormFieldSpec],
+    missing_req: list[FormFieldSpec],
+    ready: bool,
+    is_kn: bool,
+) -> dict[str, Any]:
+    return {
         "mode": mode,
         "service": service_key,
         "form_id": form_id,
@@ -309,9 +317,64 @@ def start_assist_session(
             }
             for f in fields
         ],
-        "missing_required": [f.key for f in req_fields],
+        "missing_required": [f.key for f in missing_req],
+        "ready": ready,
+    }
+
+
+def start_assist_session(
+    *,
+    service_key: str,
+    mode: str,
+    language: str = "en",
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Initialize guided form/letter filling state and produce the first detail-request prompt."""
+    form_id = _PRIMARY_FORM_BY_SERVICE.get(service_key) if mode == "form" else None
+    fields = get_target_fields(mode, service_key, form_id)
+    req_fields = [f for f in fields if f.required]
+    batch = req_fields[:5]
+    is_kn = language == "kn"
+    target_name = _resolve_target_name(service_key, form_id, is_kn=is_kn)
+
+    lines = "\n".join(
+        f"{i}. **{f.label_kn if is_kn else f.label}**"
+        + (f" (e.g., {f.placeholder})" if f.placeholder else "")
+        for i, f in enumerate(batch, 1)
+    )
+    if is_kn:
+        reply = (
+            f"ಖಂಡಿತ! **{target_name}** ಅನ್ನು ಭರ್ತಿ ಮಾಡಲು ನಾನು ಸಹಾಯ ಮಾಡುತ್ತೇನೆ.\n\n"
+            f"ದಯವಿಟ್ಟು ಈ ವಿವರಗಳನ್ನು ಟೈಪ್ ಮಾಡಿ "
+            f"(ಅಥವಾ ಕೆಳಗಿನ ಫಾರ್ಮ್‌ನಲ್ಲಿ ನೇರವಾಗಿ ಭರ್ತಿ ಮಾಡಿ):\n{lines}\n\n"
+            "ನೀವು ವಿವರಗಳನ್ನು ಹಂಚಿಕೊಂಡ ನಂತರ, ನಾನು ಮುದ್ರಣ ಮತ್ತು ಸಹಿಗೆ ಸಿದ್ಧವಾದ PDF ಅನ್ನು ತಯಾರಿಸುತ್ತೇನೆ."
+        )
+    else:
+        reply = (
+            f"I'd be happy to help you fill out the **{target_name}**.\n\n"
+            "Please share the following details "
+            "(you can type them together in one message, or use the quick-fill fields below):"
+            f"\n{lines}\n\n"
+            "Once your details are ready, I will autofill everything into a "
+            "downloadable print-and-sign PDF draft."
+        )
+
+    assist_state: dict[str, Any] = {
+        "mode": mode,
+        "service": service_key,
+        "form_id": form_id,
+        "collected_keys": [],
         "ready": False,
     }
+    meta = _build_assist_meta(
+        mode=mode,
+        service_key=service_key,
+        form_id=form_id,
+        target_name=target_name,
+        fields=fields,
+        missing_req=req_fields,
+        ready=False,
+        is_kn=is_kn,
+    )
     return reply, assist_state, meta
 
 
@@ -372,7 +435,7 @@ def process_assist_turn(
         except Exception:
             pass
 
-    # If user provided a single unlabelled answer and we just asked for 1-3 fields, map first missing field if simple
+    # If user provided a single unlabelled answer for 1 missing field, map it directly
     if not updates and not _DONE_RE.match(raw_message.strip()):
         missing_before = [f for f in req_fields if f.key not in collected]
         if len(missing_before) == 1 and len(raw_message.strip()) <= 160:
@@ -382,16 +445,7 @@ def process_assist_turn(
     missing_req = [f for f in req_fields if f.key not in collected]
     force_done = bool(_DONE_RE.match(raw_message.strip()))
     ready = (len(missing_req) == 0) or force_done
-
-    target_name = (
-        (FORMS_CATALOG[form_id].title_kn if is_kn else FORMS_CATALOG[form_id].title)
-        if form_id and form_id in FORMS_CATALOG
-        else (
-            f"{LETTER_SPECS.get(service_key, LETTER_SPECS['general']).label_kn} ಅರ್ಜಿ ಪತ್ರ"
-            if is_kn
-            else f"{LETTER_SPECS.get(service_key, LETTER_SPECS['general']).label} Application Letter"
-        )
-    )
+    target_name = _resolve_target_name(service_key, form_id, is_kn=is_kn)
 
     if ready:
         if is_kn:
@@ -425,33 +479,25 @@ def process_assist_turn(
         else:
             reply = (
                 f"{captured_note}Please share the remaining required details:\n{ask_lines}\n\n"
-                "(You can also fill them directly in the form panel below, or type `done` to generate the draft now.)"
+                "(You can also fill them directly in the form panel below, "
+                "or type `done` to generate the draft now.)"
             )
 
-    new_state = {
+    new_state: dict[str, Any] = {
         "mode": mode,
         "service": service_key,
         "form_id": form_id,
         "collected_keys": sorted(collected),
         "ready": ready,
     }
-    meta = {
-        "mode": mode,
-        "service": service_key,
-        "form_id": form_id,
-        "title": target_name,
-        "fields": [
-            {
-                "key": f.key,
-                "label": f.label_kn if is_kn else f.label,
-                "field_type": f.field_type,
-                "required": f.required,
-                "placeholder": f.placeholder,
-                "options": list(f.options),
-            }
-            for f in fields
-        ],
-        "missing_required": [f.key for f in missing_req],
-        "ready": ready,
-    }
+    meta = _build_assist_meta(
+        mode=mode,
+        service_key=service_key,
+        form_id=form_id,
+        target_name=target_name,
+        fields=fields,
+        missing_req=missing_req,
+        ready=ready,
+        is_kn=is_kn,
+    )
     return reply, new_state, updates, meta

@@ -453,7 +453,7 @@ def create_app(
         to_addr = f"{spec.recipient_title}, {spec.recipient_address.replace(chr(10), ', ')}"
 
         # Check missing required service-specific fields deterministically first,
-        # and optionally enrich with LLM check only when reason is supplied without extra_details.
+        # and optionally enrich with LLM check only when reason is supplied alone.
         missing_questions: list[dict[str, str]] = []
         for fld in spec.fields:
             if fld.required and fld.key not in extra_details and fld.key != "request_type":
@@ -463,9 +463,10 @@ def create_app(
 
         if not extra_details and reason and not missing_questions:
             check_system = (
-                "You are an assistant helping draft a formal Mangaluru City Corporation (MCC) application letter. "
-                "Check if essential service-specific facts are missing from the user's reason. "
-                "Return JSON matching LetterInfoCheck with at most 4 concise questions, and only if truly missing."
+                "You are an assistant helping draft a formal Mangaluru City Corporation (MCC) "
+                "application letter. Check if essential service-specific facts are missing from "
+                "the user's reason. Return JSON matching LetterInfoCheck with at most 4 concise "
+                "questions, and only if truly missing."
             )
             check_prompt = (
                 f"Service: {service_key}\nReason: {reason}\nLanguage: {language}"
@@ -510,11 +511,12 @@ def create_app(
                 else "Write the letter in formal English."
             )
             system = (
-                "You are a formal civic correspondence assistant for Mangaluru City Corporation (MCC). "
-                "Output ONLY the formatted application letter with From address, Date, Place, To address, Subject, "
-                "Respected Sir/Madam, clear body paragraphs incorporating ALL provided facts accurately, "
-                "Enclosures list, Thanking you, and Yours faithfully with signature block. "
-                "NEVER insert bracketed placeholders like [Date] or [Insert Name] or invent facts. "
+                "You are a formal civic correspondence assistant for Mangaluru City Corporation "
+                "(MCC). Output ONLY the formatted application letter with From address, Date, "
+                "Place, To address, Subject, Respected Sir/Madam, clear body paragraphs "
+                "incorporating ALL provided facts accurately, Enclosures list, Thanking you, "
+                "and Yours faithfully with signature block. NEVER insert bracketed placeholders "
+                "like [Date] or [Insert Name] or invent facts. "
                 f"{lang_note}"
             )
             prompt = (
@@ -535,7 +537,8 @@ def create_app(
             try:
                 ai_out = app.state.llm.llm_text(prompt, system).strip()
                 # Reject AI output if it leaves bracketed placeholders
-                if ai_out and not re.search(r"\[(?:insert|your|date|name|address|enter)[^\]]*\]", ai_out, re.I):
+                placeholder_re = r"\[(?:insert|your|date|name|address|enter)[^\]]*\]"
+                if ai_out and not re.search(placeholder_re, ai_out, re.I):
                     letter_text = ai_out
             except Exception:
                 pass
@@ -550,7 +553,7 @@ def create_app(
 
     @app.post("/letter/pdf")
     def download_letter_pdf(body: LetterRequest) -> Response:
-        """Render the formal MCC application letter onto verified draft paper as a print-and-sign PDF."""
+        """Render the MCC application letter onto verified draft paper as a PDF."""
         pdf_bytes, filename = generate_letter_pdf(
             full_name=body.full_name.strip(),
             address=body.address.strip(),

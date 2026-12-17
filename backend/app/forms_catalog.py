@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 FieldType = Literal["text", "date", "select", "textarea", "tel", "email", "number"]
@@ -963,7 +963,8 @@ FORMS_CATALOG: dict[str, OfficialFormSpec] = {
         static_filename="2_DeathReportForm_2.pdf",
         fields=DEATH_FORM_2_FIELDS,
         enclosures=(
-            "Medical Certification of Cause of Death (Form-4 for hospital / Form-4A for home death)",
+            "Medical Certification of Cause of Death "
+            "(Form-4 for hospital / Form-4A for home death)",
             "Identity proof of Deceased (Aadhaar / Voter ID) and Informant ID/Address proof",
             "Cremation / Burial Ground receipt or proof",
             "Notarized Delay Affidavit (if > 21 days) & JMFC Court Order (if > 1 year)",
@@ -974,7 +975,10 @@ FORMS_CATALOG: dict[str, OfficialFormSpec] = {
         service_key="death_certificate",
         title="MCCD Form No. 4 (Hospital Cause of Death Certificate)",
         title_kn="MCCD ನಮೂನೆ-4 (ಆಸ್ಪತ್ರೆ ಮರಣ ಕಾರಣ ಪ್ರಮಾಣಪತ್ರ)",
-        subtitle="Official Medical Certificate of Cause of Death for hospital in-patients (to be certified by Doctor)",
+        subtitle=(
+            "Official Medical Certificate of Cause of Death for hospital in-patients "
+            "(to be certified by Doctor)"
+        ),
         subtitle_kn="ಆಸ್ಪತ್ರೆ ಮರಣಗಳಿಗೆ ವೈದ್ಯರು ದೃಢೀಕರಿಸಬೇಕಾದ ಅಧಿಕೃತ ನಮೂನೆ-4",
         source_url="https://ejanma.karnataka.gov.in/Documents/Forms/4_MCCDForm_4.pdf",
         template_ref="GOV-KA/EJANMA/FORM-4",
@@ -1000,7 +1004,10 @@ FORMS_CATALOG: dict[str, OfficialFormSpec] = {
         service_key="property_tax",
         title="MCC Property Tax SAS Form (Part 1, 2 & 3 — Verified Draft)",
         title_kn="MCC ಆಸ್ತಿ ತೆರಿಗೆ SAS ನಮೂನೆ (ಭಾಗ 1, 2 & 3 — ಪರಿಶೀಲಿಸಿದ ಕರಡು)",
-        subtitle="Verified official-format Self-Assessment Scheme (SAS) application & declaration draft per MCC User Manual",
+        subtitle=(
+            "Verified official-format Self-Assessment Scheme (SAS) application & "
+            "declaration draft per MCC User Manual"
+        ),
         subtitle_kn="MCC ಅಧಿಕೃತ ಕೈಪಿಡಿ ಆಧಾರಿತ ಪರಿಶೀಲಿಸಿದ ಸ್ವಯಂ ಮೌಲ್ಯಮಾಪನ (SAS) ಅರ್ಜಿ ನಮೂನೆ",
         source_url="https://www.mccpropertytax.in/WebPortal/",
         template_ref="MCC/REV/SAS-DRAFT-2026",
@@ -1019,7 +1026,10 @@ FORMS_CATALOG: dict[str, OfficialFormSpec] = {
         service_key="trade_licence",
         title="MCC Trade Licence Application / Renewal Form (Verified Draft)",
         title_kn="MCC ವ್ಯಾಪಾರ ಪರವಾನಗಿ ಅರ್ಜಿ / ನವೀಕರಣ ನಮೂನೆ (ಪರಿಶೀಲಿಸಿದ ಕರಡು)",
-        subtitle="Verified official-format application draft matching MCC Health Wing & Trade License User Guide",
+        subtitle=(
+            "Verified official-format application draft matching MCC Health Wing & "
+            "Trade License User Guide"
+        ),
         subtitle_kn="MCC ಆರೋಗ್ಯ ವಿಭಾಗ ಮತ್ತು ವ್ಯಾಪಾರ ಪರವಾನಗಿ ಕೈಪಿಡಿ ಆಧಾರಿತ ಪರಿಶೀಲಿಸಿದ ಅರ್ಜಿ ನಮೂನೆ",
         source_url="http://mcctradelicense.com:4400/Web/",
         template_ref="MCC/HLTH/TL-DRAFT-2026",
@@ -1038,9 +1048,17 @@ FORMS_CATALOG: dict[str, OfficialFormSpec] = {
 }
 
 
+_FORMS_BY_SERVICE: dict[str, tuple[OfficialFormSpec, ...]] = {}
+for _spec in FORMS_CATALOG.values():
+    _FORMS_BY_SERVICE[_spec.service_key] = (
+        *_FORMS_BY_SERVICE.get(_spec.service_key, ()),
+        _spec,
+    )
+
+
 def get_forms_for_service(service_key: str) -> list[OfficialFormSpec]:
-    """Return official forms associated with a given MCC service."""
-    return [f for f in FORMS_CATALOG.values() if f.service_key == service_key]
+    """Return official forms associated with a given MCC service in O(1)."""
+    return list(_FORMS_BY_SERVICE.get(service_key, ()))
 
 
 # ---------------------------------------------------------------------------
