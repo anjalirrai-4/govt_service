@@ -6,8 +6,9 @@ import {
   fetchServices,
   sendChat,
   transcribeVoice,
-  synthesizeSpeech,
+  type AssistStateMeta,
   type ChatApiResponse,
+  type FormRef,
   type ReplyType,
   type ServiceItem,
   type SourceRef,
@@ -15,14 +16,28 @@ import {
 import { ClarifyPrompt } from "./components/ClarifyPrompt";
 import { Composer } from "./components/Composer";
 import { EmptyState } from "./components/EmptyState";
+import { FormAssistMessage } from "./components/FormAssistMessage";
 import { HeaderBar } from "./components/HeaderBar";
 import { MobileServicesDrawer } from "./components/MobileServicesDrawer";
 import { ServiceSheetMessage } from "./components/ServiceSheetMessage";
 import { ServiceSidebar, type ChatHistoryItem } from "./components/ServiceSidebar";
 import { LetterGeneratorModal } from "./components/LetterGeneratorModal";
 import { useSpeechPlayback } from "./hooks/useSpeechPlayback";
-import { useVoiceRecorder, type RecordedAudio } from "./hooks/useVoiceRecorder";
+import { useVoiceRecorder, type RecordedAudio, type VoiceStopResult } from "./hooks/useVoiceRecorder";
 import { UI_STRINGS, type UiLang } from "./i18n";
+
+function toInstantSpeechText(reply: string): string {
+  const body = reply.split(/\*\*(?:Sources|ಮೂಲಗಳು)\*\*/)[0] ?? reply;
+  return body
+    .replace(/https?:\/\/[^\s)\]]+/g, "the link shown on screen")
+    .replace(/\[\d+\]/g, "")
+    .replace(/\*\*/g, "")
+    .replace(/\bRs\.?\s*(\d[\d,]*(?:\.\d+)?)/gi, "$1 rupees")
+    .replace(/₹\s*(\d[\d,]*(?:\.\d+)?)/g, "$1 rupees")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 380);
+}
 
 interface ChatMessage {
   id: string;
@@ -32,6 +47,9 @@ interface ChatMessage {
   type?: ReplyType;
   options?: string[];
   sources?: SourceRef[];
+  forms?: FormRef[];
+  assistPrompt?: string | null;
+  assistState?: AssistStateMeta | null;
   speechText?: string;
   speechLang?: string;
   audioBase64?: string | null;
@@ -87,6 +105,7 @@ export function App() {
   const [letterModalOpen, setLetterModalOpen] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [voiceDraft, setVoiceDraft] = useState<string | null>(null);
+  const [assistDraftValues, setAssistDraftValues] = useState<Record<string, string>>({});
   const [chatHistory, setChatHistory] = useState<ChatHistoryItem[]>(() => {
     try {
       const raw = localStorage.getItem("mcc_chat_history");
@@ -186,43 +205,93 @@ export function App() {
   }, [messages, loading, transcribing, errorMsg]);
 
   const speakMessage = useCallback(
-    async (msg: ChatMessage) => {
+    (msg: ChatMessage) => {
       if (playback.playingId === msg.id) {
         playback.stop();
         return;
       }
-      if (msg.speechText) {
-        playback.play({
-          id: msg.id,
-          speechText: msg.speechText,
-          speechLang: msg.speechLang ?? (lang === "kn" ? "kn-IN" : "en-IN"),
-          audioBase64: msg.audioBase64,
-          audioMimeType: msg.audioMimeType,
-        });
-        return;
-      }
-      try {
-        const tts = await synthesizeSpeech({
-          text: msg.text,
-          type: msg.type ?? "answer",
-          language: lang,
-        });
-        playback.play({
-          id: msg.id,
-          speechText: tts.speech_text,
-          speechLang: tts.speech_lang,
-          audioBase64: tts.audio_base64,
-          audioMimeType: tts.audio_mime_type,
-        });
-      } catch {
-        playback.play({
-          id: msg.id,
-          speechText: msg.text,
-          speechLang: lang === "kn" ? "kn-IN" : "en-IN",
-        });
-      }
+      const cleanSpeech = msg.speechText || toInstantSpeechText(msg.text);
+      const hasKannada = /[\u0C80-\u0CFF]/.test(cleanSpeech);
+      playback.play({
+        id: msg.id,
+        speechText: cleanSpeech,
+        speechLang: msg.speechLang ?? (hasKannada || lang === "kn" ? "kn-IN" : "en-IN"),
+        audioBase64: msg.audioBase64,
+        audioMimeType: msg.audioMimeType,
+      });
     },
     [lang, playback]
+  );
+
+  const handleSend = useCallback(
+    async (text: string, isRetry = false, isVoice = false) => {
+      const clean = text.trim();
+      if (!clean || loading) return;
+
+      playback.stop();
+      setErrorMsg(null);
+      setLastFailedText(null);
+      if (!isRetry) {
+        const userMsg: ChatMessage = {
+          id: `u-${Date.now()}`,
+          role: "user",
+          text: clean,
+          isVoice,
+        };
+        setMessages((prev) => [...prev, userMsg]);
+      }
+
+      setLoading(true);
+      try {
+        const resp: ChatApiResponse = await sendChat(sessionId, clean, autoSpeak, lang, false);
+        if (resp.assist_draft_updates && Object.keys(resp.assist_draft_updates).length > 0) {
+          setAssistDraftValues((prev) => ({ ...prev, ...resp.assist_draft_updates }));
+        } else if (
+          resp.type === "form_assist" &&
+          resp.assist_state &&
+          resp.assist_state.missing_required.length ===
+            resp.assist_state.fields.filter((f) => f.required).length
+        ) {
+          // Fresh form/letter assist session: reset previous form values
+          setAssistDraftValues({});
+        }
+        const assistantMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text: resp.reply,
+          type: resp.type,
+          options: resp.options,
+          sources: resp.sources,
+          forms: resp.forms ?? [],
+          assistPrompt: resp.assist_prompt ?? null,
+          assistState: resp.assist_state ?? null,
+          speechText: resp.speech_text ?? undefined,
+          speechLang: resp.speech_lang ?? undefined,
+          audioBase64: resp.audio_base64 ?? null,
+          audioMimeType: resp.audio_mime_type ?? null,
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+        setLiveAnnouncement(strings.newAnswerAnnouncement);
+        if (autoSpeak) {
+          speakMessage(assistantMsg);
+        }
+      } catch (err) {
+        setLastFailedText(clean);
+        setErrorMsg(err instanceof Error ? err.message : strings.errorBody);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      autoSpeak,
+      lang,
+      loading,
+      playback,
+      sessionId,
+      speakMessage,
+      strings.errorBody,
+      strings.newAnswerAnnouncement,
+    ]
   );
 
   const submitAudio = useCallback(
@@ -238,87 +307,45 @@ export function App() {
           mimeType: audio.mimeType,
           language: lang === "kn" ? "kn" : undefined,
         });
-        setVoiceDraft(resp.transcript);
+        setTranscribing(false);
+        setLoading(false);
+        if (resp.transcript.trim()) {
+          await handleSend(resp.transcript, false, true);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : strings.errorBody);
-      } finally {
         setTranscribing(false);
         setLoading(false);
       }
     },
-    [autoSpeak, lang, playback, sessionId, strings.errorBody, strings.newAnswerAnnouncement]
+    [handleSend, lang, sessionId, strings.errorBody]
   );
 
-  const recorder = useVoiceRecorder((autoAudio) => {
-    void submitAudio(autoAudio);
+  const handleVoiceResult = useCallback(
+    async (res: VoiceStopResult | null) => {
+      if (!res) return;
+      if (res.transcript && res.transcript.trim()) {
+        await handleSend(res.transcript, false, true);
+      } else if (res.audio) {
+        await submitAudio(res.audio);
+      }
+    },
+    [handleSend, submitAudio]
+  );
+
+  const recorder = useVoiceRecorder((autoRes) => {
+    void handleVoiceResult(autoRes);
   });
 
   const handleToggleVoice = useCallback(async () => {
     playback.stop();
     if (recorder.recording) {
-      const audio = await recorder.stopRecording();
-      if (audio) {
-        await submitAudio(audio);
-      }
+      const res = await recorder.stopRecording();
+      await handleVoiceResult(res);
     } else {
-      await recorder.startRecording();
+      await recorder.startRecording(lang);
     }
-  }, [playback, recorder, submitAudio]);
-
-  const handleSend = useCallback(
-    async (text: string, isRetry = false) => {
-      const clean = text.trim();
-      if (!clean || loading) return;
-
-      playback.stop();
-      setErrorMsg(null);
-      setLastFailedText(null);
-      if (!isRetry) {
-        const userMsg: ChatMessage = {
-          id: `u-${Date.now()}`,
-          role: "user",
-          text: clean,
-        };
-        setMessages((prev) => [...prev, userMsg]);
-      }
-
-      setLoading(true);
-      try {
-        const resp: ChatApiResponse = await sendChat(sessionId, clean, autoSpeak, lang);
-        const assistantMsg: ChatMessage = {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          text: resp.reply,
-          type: resp.type,
-          options: resp.options,
-          sources: resp.sources,
-          speechText: resp.speech_text ?? undefined,
-          speechLang: resp.speech_lang ?? undefined,
-          audioBase64: resp.audio_base64 ?? null,
-          audioMimeType: resp.audio_mime_type ?? null,
-        };
-        setMessages((prev) => [...prev, assistantMsg]);
-        setLiveAnnouncement(strings.newAnswerAnnouncement);
-        if (autoSpeak) {
-          void speakMessage(assistantMsg);
-        }
-      } catch (err) {
-        setLastFailedText(clean);
-        setErrorMsg(err instanceof Error ? err.message : strings.errorBody);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [
-      autoSpeak,
-      loading,
-      playback,
-      sessionId,
-      speakMessage,
-      strings.errorBody,
-      strings.newAnswerAnnouncement,
-    ]
-  );
+  }, [handleVoiceResult, lang, playback, recorder]);
 
   const handleNewChat = useCallback(async () => {
     playback.stop();
@@ -328,6 +355,7 @@ export function App() {
         : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     localStorage.setItem(SESSION_KEY, fresh);
     setMessages([]);
+    setAssistDraftValues({});
     setErrorMsg(null);
     setLastFailedText(null);
     recorder.clearMicError();
@@ -340,6 +368,7 @@ export function App() {
       playback.stop();
       localStorage.setItem(SESSION_KEY, id);
       setMessages([]);
+      setAssistDraftValues({});
       setErrorMsg(null);
       setLastFailedText(null);
       recorder.clearMicError();
@@ -492,6 +521,25 @@ export function App() {
                 );
               }
 
+              if (msg.type === "form_assist") {
+                return (
+                  <FormAssistMessage
+                    key={msg.id}
+                    reply={msg.text}
+                    assistState={msg.assistState ?? null}
+                    draftValues={assistDraftValues}
+                    onUpdateDraftValue={(k, v) =>
+                      setAssistDraftValues((prev) => ({ ...prev, [k]: v }))
+                    }
+                    isLatest={isLatest}
+                    disabled={loading || offline}
+                    lang={lang}
+                    strings={strings}
+                    onSendChat={(txt) => void handleSend(txt)}
+                  />
+                );
+              }
+
               return (
                 <ServiceSheetMessage
                   key={msg.id}
@@ -499,9 +547,15 @@ export function App() {
                   reply={msg.text}
                   type={msg.type ?? "answer"}
                   sources={msg.sources ?? []}
+                  forms={msg.forms ?? []}
+                  assistPrompt={msg.assistPrompt}
+                  isLatest={isLatest}
+                  disabled={loading || offline}
+                  lang={lang}
                   strings={strings}
                   isPlaying={playback.playingId === msg.id}
                   onToggleSpeak={() => void speakMessage(msg)}
+                  onSelectAssistChoice={(choice) => void handleSend(choice)}
                 />
               );
             })}
@@ -554,6 +608,7 @@ export function App() {
           recording={recorder.recording}
           elapsedSec={recorder.elapsedSec}
           transcribing={transcribing}
+          liveTranscript={recorder.liveTranscript}
           onToggleVoice={() => void handleToggleVoice()}
           onSend={(txt) => void handleSend(txt)}
           prefillText={voiceDraft}

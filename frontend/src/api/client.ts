@@ -14,7 +14,41 @@ export type ReplyType =
   | "clarify"
   | "fallback_menu"
   | "not_found"
-  | "out_of_scope";
+  | "out_of_scope"
+  | "form_assist";
+
+export interface FormRef {
+  form_id: string;
+  service_key: string;
+  title: string;
+  subtitle: string;
+  is_official_govt_pdf: boolean;
+  fillable: boolean;
+  template_ref: string;
+  source_url: string;
+  blank_pdf_url: string;
+}
+
+export interface FormFieldItem {
+  key: string;
+  label: string;
+  label_kn?: string;
+  field_type: "text" | "date" | "select" | "textarea" | "tel" | "email" | "number";
+  required: boolean;
+  placeholder: string;
+  options: string[];
+  section?: string;
+}
+
+export interface AssistStateMeta {
+  mode: "form" | "letter";
+  service: string;
+  form_id: string | null;
+  title: string;
+  fields: FormFieldItem[];
+  missing_required: string[];
+  ready: boolean;
+}
 
 export interface ChatApiResponse {
   reply: string;
@@ -22,6 +56,10 @@ export interface ChatApiResponse {
   service: string | null;
   options: string[];
   sources: SourceRef[];
+  forms?: FormRef[];
+  assist_prompt?: string | null;
+  assist_state?: AssistStateMeta | null;
+  assist_draft_updates?: Record<string, string>;
   speech_text?: string | null;
   speech_lang?: string | null;
   audio_base64?: string | null;
@@ -82,7 +120,8 @@ export function sendChat(
   sessionId: string,
   message: string,
   includeAudio = false,
-  language?: string
+  language?: string,
+  cloudAudio = false
 ): Promise<ChatApiResponse> {
   return requestJson("/chat", {
     method: "POST",
@@ -90,6 +129,7 @@ export function sendChat(
       session_id: sessionId,
       message,
       include_audio: includeAudio,
+      cloud_tts: cloudAudio,
       language,
     }),
   });
@@ -165,20 +205,120 @@ export interface LetterQuestion {
   label: string;
 }
 
-export function generateApplicationLetter(params: {
+export interface LetterSpecItem {
+  service_key: string;
+  label: string;
+  label_kn: string;
+  recipient_title: string;
+  recipient_address: string;
+  template_ref: string;
+  request_types: string[];
+  enclosures: string[];
+  fields: FormFieldItem[];
+}
+
+export interface FormCatalogItem extends FormRef {
+  title_kn: string;
+  subtitle_kn: string;
+  enclosures: string[];
+  fields: FormFieldItem[];
+}
+
+export interface FormsCatalogResponse {
+  forms: FormCatalogItem[];
+  letters: Record<string, LetterSpecItem>;
+}
+
+export interface LetterRequestPayload {
   full_name: string;
   address: string;
   phone?: string;
   email?: string;
+  place?: string;
+  letter_date?: string;
   service_key: string;
-  reason: string;
+  reason?: string;
   language?: string;
   extra_details?: Record<string, string>;
-}): Promise<{ status: "needs_info" | "done"; questions?: LetterQuestion[]; letter_text?: string }> {
+  letter_text?: string;
+  use_ai_polish?: boolean;
+}
+
+export function fetchFormsCatalog(): Promise<FormsCatalogResponse> {
+  return requestJson("/forms");
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function fetchPdfAndDownload(
+  path: string,
+  fallbackFilename: string,
+  init?: RequestInit
+): Promise<void> {
+  const resp = await fetch(`${API_BASE}${path}`, init);
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => "");
+    throw new Error(`HTTP ${resp.status}: ${detail || resp.statusText}`);
+  }
+  const cd = resp.headers.get("Content-Disposition") ?? "";
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const blob = await resp.blob();
+  triggerBlobDownload(blob, filename);
+}
+
+export function downloadBlankFormPdf(formId: string, language = "en"): Promise<void> {
+  return fetchPdfAndDownload(
+    `/forms/${encodeURIComponent(formId)}/blank?language=${encodeURIComponent(language)}`,
+    `${formId}_official_blank.pdf`
+  );
+}
+
+export function downloadFilledFormPdf(
+  formId: string,
+  values: Record<string, string>,
+  language = "en"
+): Promise<void> {
+  return fetchPdfAndDownload(`/forms/${encodeURIComponent(formId)}/fill`, `${formId}_filled_draft.pdf`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ values, language }),
+  });
+}
+
+export function generateApplicationLetter(params: LetterRequestPayload): Promise<{
+  status: "needs_info" | "done";
+  questions?: LetterQuestion[];
+  letter_text?: string;
+  template_ref?: string;
+  recipient?: string;
+  enclosures?: string[];
+}> {
   return requestJson("/letter/generate", {
     method: "POST",
     body: JSON.stringify(params),
   });
+}
+
+export function downloadLetterPdf(params: LetterRequestPayload): Promise<void> {
+  return fetchPdfAndDownload(
+    "/letter/pdf",
+    `${params.service_key || "mcc"}_application_letter.pdf`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    }
+  );
 }
 
 export function synthesizeSpeech(params: {

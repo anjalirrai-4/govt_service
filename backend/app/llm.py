@@ -287,6 +287,10 @@ class FakeLLMClient:
             return schema.model_validate(self._fake_understand(data))
         if name == "Answer":
             return schema.model_validate(self._fake_generate(data))
+        if name == "LetterInfoCheck":
+            return schema.model_validate({"needs_info": False, "questions": []})
+        if name == "FormFieldExtraction":
+            return schema.model_validate({"fields": self._fake_extract_form_fields(data)})
         raise ValueError(f"Unsupported schema for FakeLLMClient: {name}")
 
     def llm_text(self, prompt: str, system: str) -> str:
@@ -294,7 +298,64 @@ class FakeLLMClient:
             return self._fake_summarise(prompt)
         if "Translate" in system:
             return self._fake_translate(prompt)
+        if "formal civic correspondence" in system.lower():
+            return self._fake_format_letter(prompt, system)
         return prompt.strip()
+
+    def _fake_extract_form_fields(self, data: dict[str, Any]) -> list[dict[str, str]]:
+        """Extract simple key-value or natural form details offline for tests."""
+        msg = str(data.get("message") or "").strip()
+        allowed = {str(k) for k in (data.get("expected_keys") or [])}
+        extracted: list[dict[str, str]] = []
+        # Key: Value pairs separated by newlines or commas
+        for part in re.split(r"[\n,;]+", msg):
+            if ":" in part:
+                k_raw, v_raw = part.split(":", 1)
+                k_norm = re.sub(r"[^a-z0-9]+", "_", k_raw.strip().lower()).strip("_")
+                val = v_raw.strip()
+                if not val:
+                    continue
+                if k_norm in allowed:
+                    extracted.append({"key": k_norm, "value": val})
+                else:
+                    # Fuzzy match by substring
+                    for ak in allowed:
+                        if k_norm in ak or ak in k_norm:
+                            extracted.append({"key": ak, "value": val})
+                            break
+        return extracted
+
+    def _fake_format_letter(self, prompt: str, system: str) -> str:
+        """Build a clean deterministic MCC letter when running with FakeLLMClient."""
+        from app.pdf_docs import format_letter_text_deterministic
+
+        fields: dict[str, str] = {}
+        extra: dict[str, str] = {}
+        in_extra = False
+        for line in prompt.splitlines():
+            if line.strip() == "Additional Details:":
+                in_extra = True
+                continue
+            if ":" in line:
+                k, v = line.split(":", 1)
+                kn = k.strip().lower().replace(" ", "_")
+                if in_extra:
+                    extra[kn] = v.strip()
+                else:
+                    fields[kn] = v.strip()
+        lang = "kn" if "Kannada" in system else "en"
+        return format_letter_text_deterministic(
+            full_name=fields.get("applicant_name", "Applicant"),
+            address=fields.get("applicant_address", "Mangaluru"),
+            phone="" if fields.get("phone") in (None, "", "N/A") else fields["phone"],
+            email="" if fields.get("email") in (None, "", "N/A") else fields["email"],
+            place=fields.get("place", "Mangaluru"),
+            letter_date=fields.get("date", ""),
+            service_key=fields.get("service_key", "general"),
+            reason=fields.get("reason_/_details", ""),
+            extra_details=extra,
+            language=lang,
+        )
 
     def _detect_lang(self, text: str) -> str:
         return "kn" if _KANNADA_RE.search(text) else "en"
