@@ -3,19 +3,19 @@
 @tailwind utilities;
 
 :root {
-  /* Palette — Mangaluru civic paper & coastal ink */
-  --color-paper: #FAF8F4;
+  /* Palette — Premium Light Civic Portal */
+  --color-paper: #F8FAFF;
   --color-surface: #FFFFFF;
-  --color-surface-muted: #F2EFE8;
-  --color-ink: #182026;
-  --color-ink-muted: #4A555E;
-  --color-border: #D9D4C7;
+  --color-surface-muted: #EEF2FF;
+  --color-ink: #172554;
+  --color-ink-muted: #64748B;
+  --color-border: #E2E8F0;
 
-  /* Primary (deep coastal teal) & sparse terracotta accent */
-  --color-primary: #0F4C5C;
-  --color-primary-hover: #0A3844;
-  --color-primary-tint: #E8F1F3;
-  --color-accent: #B8502C;
+  /* Primary (Royal Blue) & Soft Sky Blue */
+  --color-primary: #2563EB;
+  --color-primary-hover: #1D4ED8;
+  --color-primary-tint: #DBEAFE;
+  --color-accent: #2563EB;
 
   /* Semantic states (calm, accessible contrast) */
   --color-amber-bg: #FDF7EA;
@@ -27,8 +27,8 @@
   --color-error-ink: #7D291C;
 
   /* Radii & modular type scale */
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -71,6 +71,25 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInUp 0.25s ease-out both;
+}
+
+.bg-civic-gradient {
+  background: radial-gradient(circle at top right, #EEF2FF 0%, #F8FAFF 45%, #FFFFFF 100%);
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {

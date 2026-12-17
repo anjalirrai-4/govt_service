@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Mic, Send, Square } from "lucide-react";
 import type { UiStrings } from "../i18n";
 
@@ -10,6 +10,8 @@ interface ComposerProps {
   transcribing: boolean;
   onToggleVoice: () => void;
   onSend: (message: string) => void;
+  prefillText?: string | null;
+  onPrefillConsumed?: () => void;
 }
 
 export function Composer({
@@ -20,9 +22,17 @@ export function Composer({
   transcribing,
   onToggleVoice,
   onSend,
+  prefillText,
+  onPrefillConsumed,
 }: ComposerProps) {
   const [value, setValue] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!prefillText) return;
+    setValue((prev) => (prev.trim() ? `${prev.trim()} ${prefillText}` : prefillText));
+    onPrefillConsumed?.();
+  }, [prefillText, onPrefillConsumed]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +71,7 @@ export function Composer({
         </div>
       ) : null}
 
-      <div className="mx-auto flex max-w-[740px] items-end gap-2 rounded-sheet border border-border bg-surface p-2">
+      <div className="mx-auto flex max-w-[740px] items-end gap-2 rounded-sheet border border-border bg-surface p-2 shadow-sm transition-shadow focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
         <button
           type="button"
           onClick={onToggleVoice}

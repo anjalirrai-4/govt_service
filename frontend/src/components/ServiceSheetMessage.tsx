@@ -32,6 +32,24 @@ interface ServiceSheetMessageProps {
 }
 
 const URL_SPLIT_RE = /(https?:\/\/[^\s)\]]+)/g;
+const BOLD_SPLIT_RE = /(\*\*[^*]+\*\*)/g;
+
+function TextWithBold({ text }: { text: string }) {
+  const segments = text.split(BOLD_SPLIT_RE);
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.startsWith("**") && seg.endsWith("**") && seg.length > 4 ? (
+          <strong key={i} className="font-semibold text-ink">
+            {seg.slice(2, -2)}
+          </strong>
+        ) : (
+          <span key={i}>{seg}</span>
+        )
+      )}
+    </>
+  );
+}
 
 function TextWithLinks({ text }: { text: string }) {
   const parts = text.split(URL_SPLIT_RE);
@@ -50,7 +68,7 @@ function TextWithLinks({ text }: { text: string }) {
             <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           </a>
         ) : (
-          <span key={idx}>{part}</span>
+          <TextWithBold key={idx} text={part} />
         )
       )}
     </>

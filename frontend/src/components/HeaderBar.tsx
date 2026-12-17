@@ -1,4 +1,4 @@
-import { Menu, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { FileText, Menu, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import type { UiLang, UiStrings } from "../i18n";
 
 interface HeaderBarProps {
@@ -8,6 +8,7 @@ interface HeaderBarProps {
   autoSpeak: boolean;
   onToggleAutoSpeak: () => void;
   onNewChat: () => void;
+  onOpenLetterGenerator: () => void;
   onOpenMobileMenu: () => void;
   mobileMenuOpen: boolean;
   disabled?: boolean;
@@ -20,12 +21,13 @@ export function HeaderBar({
   autoSpeak,
   onToggleAutoSpeak,
   onNewChat,
+  onOpenLetterGenerator,
   onOpenMobileMenu,
   mobileMenuOpen,
   disabled,
 }: HeaderBarProps) {
   return (
-    <header className="shrink-0 border-b border-border bg-surface">
+    <header className="shrink-0 border-b border-border bg-surface/95 shadow-xs backdrop-blur-xs">
       <a
         href="#main-content"
         className="visually-hidden focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-civic focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
@@ -107,6 +109,17 @@ export function HeaderBar({
               ಕನ್ನಡ
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenLetterGenerator}
+            disabled={disabled}
+            title="AI Application Letter Generator"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-civic border border-border bg-paper px-3 text-xs font-medium text-ink transition-colors hover:border-primary hover:bg-primary-tint disabled:opacity-50"
+          >
+            <FileText className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>Letter</span>
+          </button>
 
           <button
             type="button"

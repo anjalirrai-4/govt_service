@@ -42,6 +42,7 @@ class ChatRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=2000)
     include_audio: bool = False
+    language: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -228,6 +229,7 @@ def create_app(
                 catalog=catalog,
                 llm=app.state.llm,
                 settings=settings,
+                language=body.language,
             )
         except RuntimeError as exc:
             raise HTTPException(
@@ -254,6 +256,112 @@ def create_app(
                 result["speech_lang"] = sp_lang
                 result["tts_provider"] = "browser"
         return ChatResponse.model_validate(result)
+
+    @app.post("/letter/generate")
+    def generate_letter(body: dict[str, Any]) -> dict[str, Any]:
+        """Check for missing service details or generate a formal MCC application letter."""
+        full_name = str(body.get("full_name") or "").strip()
+        address = str(body.get("address") or "").strip()
+        phone = str(body.get("phone") or "").strip()
+        email = str(body.get("email") or "").strip()
+        service_key = str(body.get("service_key") or "general").strip()
+        reason = str(body.get("reason") or "").strip()
+        language = str(body.get("language") or "en").strip()
+        extra_details: dict[str, Any] = body.get("extra_details") or {}
+
+        if not full_name or not address or not reason:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Name, address, and reason are required.",
+            )
+
+        dept_map = {
+            "birth_certificate": "The Registrar of Births and Deaths, Health Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
+            "death_certificate": "The Registrar of Births and Deaths, Health Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
+            "property_tax": "The Revenue Officer, Revenue Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
+            "trade_licence": "The Health Officer / Trade Licence Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
+        }
+        to_addr = dept_map.get(
+            service_key,
+            "The Commissioner, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
+        )
+
+        if not extra_details:
+            check_system = (
+                "You are an assistant helping draft a formal Mangaluru City Corporation (MCC) application letter. "
+                "Check if essential service-specific facts are missing from the user's reason (e.g., for birth certificate: "
+                "date of birth, place of birth, parents' names; for death certificate: deceased name, date of death, place of death; "
+                "for property tax: property/assessment/SAS number, ward; for trade licence: business name, shop address). "
+                "Return JSON: {\"needs_info\": true/false, \"questions\": [{\"key\": \"snake_case\", \"label\": \"Short question\"}]}. "
+                "Ask at most 4 concise questions, and only if truly missing."
+            )
+            check_prompt = f"Service: {service_key}\nReason: {reason}\nLanguage: {language}"
+            try:
+                check_res = app.state.llm.llm_json(check_prompt, check_system)
+                questions = check_res.get("questions") or []
+                if check_res.get("needs_info") and isinstance(questions, list) and len(questions) > 0:
+                    return {"status": "needs_info", "questions": questions[:4]}
+            except Exception:
+                pass  # Fall through to direct generation if check fails
+
+        extra_lines = "\n".join(f"{k.replace('_', ' ').title()}: {v}" for k, v in extra_details.items() if str(v).strip())
+        lang_note = "Write the entire letter in Kannada." if language == "kn" else "Write the letter in formal English."
+        system = (
+            "You are a formal civic correspondence assistant for Mangaluru City Corporation (MCC). "
+            "Output ONLY the formatted application letter with From address, Date, To address, Subject, "
+            "Respected Sir/Madam, clear body paragraphs incorporating all provided details, Thanking you, and Yours faithfully with signature block. "
+            f"{lang_note}"
+        )
+        prompt = (
+            f"Applicant Name: {full_name}\n"
+            f"Applicant Address: {address}\n"
+            f"Phone: {phone or 'N/A'}\n"
+            f"Email: {email or 'N/A'}\n"
+            f"To Address: {to_addr}\n"
+            f"Service: {service_key.replace('_', ' ').title()}\n"
+            f"Reason / Details: {reason}\n"
+            + (f"Additional Details:\n{extra_lines}\n" if extra_lines else "")
+        )
+        try:
+            letter_text = app.state.llm.llm_text(prompt, system)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Could not generate letter right now. Please try again in a moment.",
+            ) from exc
+        return {"status": "done", "letter_text": letter_text.strip()}
+
+    @app.post("/voice/transcribe")
+    def voice_transcribe(body: VoiceChatRequest) -> dict[str, str]:
+        """Transcribe voice audio in memory and return redacted text for user review."""
+        try:
+            stt = app.state.voice_service.transcribe_base64(
+                body.audio_base64,
+                mime_type=body.mime_type,
+                language=body.language,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+        transcript_redacted = redact(stt.text).strip()
+        if not transcript_redacted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Could not hear clear speech. Please try speaking again.",
+            )
+        return {
+            "transcript": transcript_redacted,
+            "language": stt.language,
+            "provider": stt.provider,
+        }
 
     @app.post("/voice/chat", response_model=VoiceChatResponse)
     def voice_chat(body: VoiceChatRequest, request: Request) -> VoiceChatResponse:
