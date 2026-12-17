@@ -133,6 +133,7 @@ def handle_turn(
     catalog: dict[str, dict[str, Any]],
     llm: LLMClient,
     settings: Settings,
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Process one conversational turn enforcing rules R1-R10."""
     s = store.load(session_id)
@@ -188,6 +189,8 @@ def handle_turn(
 
     if u is None:
         u = understand(s, msg, catalog=catalog, llm=llm, window=settings.window)
+    if language == "kn":
+        u.language = "kn"
 
     # State update: reset slots only when switching between two different services (Section 8.6)
     if u.service in catalog and u.service != s.active_service:

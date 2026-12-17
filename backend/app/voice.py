@@ -254,7 +254,10 @@ class GroqSttClient:
         data: dict[str, Any] = {
             "model": self.model,
             "response_format": "verbose_json",
+            "temperature": 0,
             "prompt": (
+                "ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ (MCC) ನಾಗರಿಕ ಸೇವೆಗಳು: ಜನನ ಪ್ರಮಾಣ ಪತ್ರ, "
+                "ಮರಣ ಪ್ರಮಾಣ ಪತ್ರ, ವ್ಯಾಪಾರ ಪರವಾನಗಿ, ಆಸ್ತಿ ತೆರಿಗೆ, ಕಟ್ಟಡ ನಿರ್ಮಾಣ ಅನುಮತಿ. "
                 "Mangaluru City Corporation MCC civic services: trade licence, "
                 "property tax, birth certificate, death certificate, eJanMa, Khata, SAS."
             ),

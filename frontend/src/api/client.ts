@@ -81,7 +81,8 @@ export function fetchServices(): Promise<{ services: ServiceItem[] }> {
 export function sendChat(
   sessionId: string,
   message: string,
-  includeAudio = false
+  includeAudio = false,
+  language?: string
 ): Promise<ChatApiResponse> {
   return requestJson("/chat", {
     method: "POST",
@@ -89,6 +90,7 @@ export function sendChat(
       session_id: sessionId,
       message,
       include_audio: includeAudio,
+      language,
     }),
   });
 }
@@ -122,6 +124,24 @@ export interface VoiceTtsApiResponse {
   tts_provider: string;
 }
 
+export function transcribeVoice(params: {
+  sessionId: string;
+  audioBase64: string;
+  mimeType: string;
+  language?: string;
+}): Promise<{ transcript: string; language: string; provider: string }> {
+  return requestJson("/voice/transcribe", {
+    method: "POST",
+    body: JSON.stringify({
+      session_id: params.sessionId,
+      audio_base64: params.audioBase64,
+      mime_type: params.mimeType,
+      language: params.language,
+      synthesize_audio: false,
+    }),
+  });
+}
+
 export function sendVoiceChat(params: {
   sessionId: string;
   audioBase64: string;
@@ -137,6 +157,27 @@ export function sendVoiceChat(params: {
       language: params.language,
       synthesize_audio: true,
     }),
+  });
+}
+
+export interface LetterQuestion {
+  key: string;
+  label: string;
+}
+
+export function generateApplicationLetter(params: {
+  full_name: string;
+  address: string;
+  phone?: string;
+  email?: string;
+  service_key: string;
+  reason: string;
+  language?: string;
+  extra_details?: Record<string, string>;
+}): Promise<{ status: "needs_info" | "done"; questions?: LetterQuestion[]; letter_text?: string }> {
+  return requestJson("/letter/generate", {
+    method: "POST",
+    body: JSON.stringify(params),
   });
 }
 

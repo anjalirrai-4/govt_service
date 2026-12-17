@@ -5,7 +5,7 @@ import {
   fetchSession,
   fetchServices,
   sendChat,
-  sendVoiceChat,
+  transcribeVoice,
   synthesizeSpeech,
   type ChatApiResponse,
   type ReplyType,
@@ -18,7 +18,8 @@ import { EmptyState } from "./components/EmptyState";
 import { HeaderBar } from "./components/HeaderBar";
 import { MobileServicesDrawer } from "./components/MobileServicesDrawer";
 import { ServiceSheetMessage } from "./components/ServiceSheetMessage";
-import { ServiceSidebar } from "./components/ServiceSidebar";
+import { ServiceSidebar, type ChatHistoryItem } from "./components/ServiceSidebar";
+import { LetterGeneratorModal } from "./components/LetterGeneratorModal";
 import { useSpeechPlayback } from "./hooks/useSpeechPlayback";
 import { useVoiceRecorder, type RecordedAudio } from "./hooks/useVoiceRecorder";
 import { UI_STRINGS, type UiLang } from "./i18n";
@@ -83,7 +84,33 @@ export function App() {
     typeof navigator !== "undefined" ? !navigator.onLine : false
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [letterModalOpen, setLetterModalOpen] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [voiceDraft, setVoiceDraft] = useState<string | null>(null);
+  const [chatHistory, setChatHistory] = useState<ChatHistoryItem[]>(() => {
+    try {
+      const raw = localStorage.getItem("mcc_chat_history");
+      return raw ? (JSON.parse(raw) as ChatHistoryItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const firstUser = messages.find((m) => m.role === "user");
+    if (!firstUser) return;
+    const title = firstUser.text.trim().slice(0, 42) + (firstUser.text.trim().length > 42 ? "…" : "");
+    setChatHistory((prev) => {
+      const filtered = prev.filter((c) => c.id !== sessionId);
+      const next = [{ id: sessionId, title }, ...filtered].slice(0, 20);
+      try {
+        localStorage.setItem("mcc_chat_history", JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [messages, sessionId]);
   const mainRef = useRef<HTMLElement>(null);
 
   const strings = UI_STRINGS[lang];
@@ -205,41 +232,13 @@ export function App() {
       setTranscribing(true);
       setLoading(true);
       try {
-        const resp = await sendVoiceChat({
+        const resp = await transcribeVoice({
           sessionId,
           audioBase64: audio.base64,
           mimeType: audio.mimeType,
           language: lang === "kn" ? "kn" : undefined,
         });
-        const userMsg: ChatMessage = {
-          id: `uv-${Date.now()}`,
-          role: "user",
-          text: resp.transcript,
-          isVoice: true,
-        };
-        const assistantMsg: ChatMessage = {
-          id: `av-${Date.now()}`,
-          role: "assistant",
-          text: resp.reply,
-          type: resp.type,
-          options: resp.options,
-          sources: resp.sources,
-          speechText: resp.speech_text,
-          speechLang: resp.speech_lang,
-          audioBase64: resp.audio_base64,
-          audioMimeType: resp.audio_mime_type,
-        };
-        setMessages((prev) => [...prev, userMsg, assistantMsg]);
-        setLiveAnnouncement(strings.newAnswerAnnouncement);
-        if (autoSpeak) {
-          playback.play({
-            id: assistantMsg.id,
-            speechText: resp.speech_text,
-            speechLang: resp.speech_lang,
-            audioBase64: resp.audio_base64,
-            audioMimeType: resp.audio_mime_type,
-          });
-        }
+        setVoiceDraft(resp.transcript);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : strings.errorBody);
       } finally {
@@ -285,7 +284,7 @@ export function App() {
 
       setLoading(true);
       try {
-        const resp: ChatApiResponse = await sendChat(sessionId, clean, autoSpeak);
+        const resp: ChatApiResponse = await sendChat(sessionId, clean, autoSpeak, lang);
         const assistantMsg: ChatMessage = {
           id: `a-${Date.now()}`,
           role: "assistant",
@@ -323,11 +322,6 @@ export function App() {
 
   const handleNewChat = useCallback(async () => {
     playback.stop();
-    try {
-      await deleteSession(sessionId);
-    } catch {
-      // Proceed resetting local session even if server wipe fails
-    }
     const fresh =
       typeof crypto !== "undefined" && crypto.randomUUID
         ? crypto.randomUUID()
@@ -338,7 +332,40 @@ export function App() {
     setLastFailedText(null);
     recorder.clearMicError();
     setSessionId(fresh);
-  }, [playback, recorder, sessionId]);
+  }, [playback, recorder]);
+
+  const handleSelectChat = useCallback(
+    (id: string) => {
+      if (id === sessionId || loading) return;
+      playback.stop();
+      localStorage.setItem(SESSION_KEY, id);
+      setMessages([]);
+      setErrorMsg(null);
+      setLastFailedText(null);
+      recorder.clearMicError();
+      setSessionId(id);
+    },
+    [loading, playback, recorder, sessionId]
+  );
+
+  const handleDeleteChat = useCallback(
+    (id: string) => {
+      setChatHistory((prev) => {
+        const next = prev.filter((c) => c.id !== id);
+        try {
+          localStorage.setItem("mcc_chat_history", JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+      void deleteSession(id).catch(() => { });
+      if (id === sessionId) {
+        void handleNewChat();
+      }
+    },
+    [handleNewChat, sessionId]
+  );
 
   const handleSelectService = useCallback(
     (svc: ServiceItem) => {
@@ -348,13 +375,17 @@ export function App() {
   );
 
   return (
-    <div className="fixed inset-0 flex w-full overflow-hidden bg-paper text-ink">
+    <div className="bg-civic-gradient fixed inset-0 flex w-full overflow-hidden text-ink">
       <ServiceSidebar
         services={services}
         strings={strings}
         onSelectService={handleSelectService}
         onNewChat={() => void handleNewChat()}
         disabled={loading}
+        chatHistory={chatHistory}
+        activeSessionId={sessionId}
+        onSelectChat={handleSelectChat}
+        onDeleteChat={handleDeleteChat}
       />
 
       <MobileServicesDrawer
@@ -376,6 +407,7 @@ export function App() {
             setAutoSpeak((v) => !v);
           }}
           onNewChat={() => void handleNewChat()}
+          onOpenLetterGenerator={() => setLetterModalOpen(true)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           mobileMenuOpen={mobileMenuOpen}
           disabled={loading}
@@ -524,6 +556,14 @@ export function App() {
           transcribing={transcribing}
           onToggleVoice={() => void handleToggleVoice()}
           onSend={(txt) => void handleSend(txt)}
+          prefillText={voiceDraft}
+          onPrefillConsumed={() => setVoiceDraft(null)}
+        />
+        <LetterGeneratorModal
+          open={letterModalOpen}
+          onClose={() => setLetterModalOpen(false)}
+          services={services}
+          lang={lang}
         />
       </div>
     </div>
