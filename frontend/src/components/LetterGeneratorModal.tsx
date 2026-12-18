@@ -14,13 +14,13 @@ export function LetterGeneratorModal({
   open,
   onClose,
   services,
-  lang,
 }: LetterGeneratorModalProps) {
   const [fullName, setFullName] = useState("");
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [serviceKey, setServiceKey] = useState(services[0]?.key || "birth_certificate");
+  const [letterLang, setLetterLang] = useState<"en" | "kn">("en");
   const [reason, setReason] = useState("");
   const [questions, setQuestions] = useState<LetterQuestion[]>([]);
   const [extraDetails, setExtraDetails] = useState<Record<string, string>>({});
@@ -46,7 +46,7 @@ export function LetterGeneratorModal({
         email: email.trim(),
         service_key: serviceKey,
         reason: reason.trim(),
-        language: lang,
+        language: letterLang,
         extra_details: questions.length > 0 ? extraDetails : undefined,
       });
       if (resp.status === "needs_info" && resp.questions?.length) {
@@ -198,6 +198,17 @@ export function LetterGeneratorModal({
                         <option value="trade_licence">Trade licence</option>
                       </>
                     )}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-ink">Letter Language</label>
+                  <select
+                    value={letterLang}
+                    onChange={(e) => setLetterLang(e.target.value as "en" | "kn")}
+                    className="w-full rounded-civic border border-border bg-paper px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
+                  >
+                    <option value="en">English (Default)</option>
+                    <option value="kn">Kannada (ಕನ್ನಡ)</option>
                   </select>
                 </div>
                 <div>

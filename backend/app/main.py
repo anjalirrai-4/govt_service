@@ -305,22 +305,51 @@ def create_app(
                 pass  # Fall through to direct generation if check fails
 
         extra_lines = "\n".join(f"{k.replace('_', ' ').title()}: {v}" for k, v in extra_details.items() if str(v).strip())
-        lang_note = "Write the entire letter in Kannada." if language == "kn" else "Write the letter in formal English."
+        if language == "kn":
+            dept_map_kn = {
+                "birth_certificate": "ಜನನ ಮತ್ತು ಮರಣ ನೋಂದಣಾಧಿಕಾರಿಗಳು, ಆರೋಗ್ಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
+                "death_certificate": "ಜನನ ಮತ್ತು ಮರಣ ನೋಂದಣಾಧಿಕಾರಿಗಳು, ಆರೋಗ್ಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
+                "property_tax": "ಕಂದಾಯ ಅಧಿಕಾರಿಗಳು, ಕಂದಾಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
+                "trade_licence": "ಆರೋಗ್ಯ ಅಧಿಕಾರಿಗಳು / ವ್ಯಾಪಾರ ಪರವಾನಗಿ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
+            }
+            to_addr = dept_map_kn.get(
+                service_key,
+                "ಆಯುಕ್ತರು, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
+            )
+            lang_note = (
+                "Write 100% of the letter in pure Kannada script ONLY. "
+                "Every single word, heading, name, address, date, number/label, and signature MUST be in Kannada script "
+                "(ಇಂದ, ದಿನಾಂಕ, ಗೆ, ವಿಷಯ, ಮಾನ್ಯರೇ, ವಂದನೆಗಳು, ಇಂತಿ ತಮ್ಮ ವಿಶ್ವಾಸಿ). "
+                "Transliterate any English names, places, or terms into Kannada script. "
+                "Output ZERO English/Latin characters."
+            )
+            prompt = (
+                f"ಅರ್ಜಿದಾರರ ಹೆಸರು: {full_name}\n"
+                f"ವಿಳಾಸ: {address}\n"
+                f"ದೂರವಾಣಿ: {phone or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
+                f"ಇಮೇಲ್: {email or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
+                f"ಗೆ (ವಿಳಾಸ): {to_addr}\n"
+                f"ಸೇವೆ: {service_key}\n"
+                f"ಕಾರಣ / ವಿವರಗಳು: {reason}\n"
+                + (f"ಹೆಚ್ಚುವರಿ ವಿವರಗಳು:\n{extra_lines}\n" if extra_lines else "")
+            )
+        else:
+            lang_note = "Write the letter in formal English."
+            prompt = (
+                f"Applicant Name: {full_name}\n"
+                f"Applicant Address: {address}\n"
+                f"Phone: {phone or 'N/A'}\n"
+                f"Email: {email or 'N/A'}\n"
+                f"To Address: {to_addr}\n"
+                f"Service: {service_key.replace('_', ' ').title()}\n"
+                f"Reason / Details: {reason}\n"
+                + (f"Additional Details:\n{extra_lines}\n" if extra_lines else "")
+            )
         system = (
             "You are a formal civic correspondence assistant for Mangaluru City Corporation (MCC). "
             "Output ONLY the formatted application letter with From address, Date, To address, Subject, "
             "Respected Sir/Madam, clear body paragraphs incorporating all provided details, Thanking you, and Yours faithfully with signature block. "
             f"{lang_note}"
-        )
-        prompt = (
-            f"Applicant Name: {full_name}\n"
-            f"Applicant Address: {address}\n"
-            f"Phone: {phone or 'N/A'}\n"
-            f"Email: {email or 'N/A'}\n"
-            f"To Address: {to_addr}\n"
-            f"Service: {service_key.replace('_', ' ').title()}\n"
-            f"Reason / Details: {reason}\n"
-            + (f"Additional Details:\n{extra_lines}\n" if extra_lines else "")
         )
         try:
             letter_text = app.state.llm.llm_text(prompt, system)
