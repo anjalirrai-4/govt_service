@@ -289,13 +289,25 @@ def main() -> None:
     if mock_json.exists():
         mock_json.unlink()
 
-    # 2. Download official MCC PDFs from mccportal.in
+    # 2. Download official MCC PDFs from mccportal.in & eJanMa forms
     official_pdfs = {
         pdfs_dir / "property_tax" / "MCC_PROPERTY_TAX_USER_GUIDE.pdf": (
             "https://mccportal.in/document/MCC%20PROPERTY%20TAX%20USER_GUIDE.pdf"
         ),
         pdfs_dir / "trade_licence" / "MCC_TRADELICENSE_USER_GUIDE.pdf": (
             "https://mccportal.in/document/MCC%20TRADELICENSE%20USER_GUIDE.pdf"
+        ),
+        data_dir / "forms" / "1_BirthReportForm_1.pdf": (
+            "https://ejanma.karnataka.gov.in/Documents/Forms/1_BirthReportForm_1.pdf"
+        ),
+        data_dir / "forms" / "2_DeathReportForm_2.pdf": (
+            "https://ejanma.karnataka.gov.in/Documents/Forms/2_DeathReportForm_2.pdf"
+        ),
+        data_dir / "forms" / "4_MCCDForm_4.pdf": (
+            "https://ejanma.karnataka.gov.in/Documents/Forms/4_MCCDForm_4.pdf"
+        ),
+        data_dir / "forms" / "4_MCCDForm_4A.pdf": (
+            "https://ejanma.karnataka.gov.in/Documents/Forms/4_MCCDForm_4A.pdf"
         ),
     }
     for dest, url in official_pdfs.items():

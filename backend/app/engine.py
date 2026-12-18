@@ -8,6 +8,15 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.config import Settings
+from app.form_assist import (
+    build_service_forms_payload,
+    is_affirmative_assist,
+    is_cancel_assist,
+    is_explicit_form_or_letter_request,
+    is_negative_assist,
+    process_assist_turn,
+    start_assist_session,
+)
 from app.generation import FIELDS, Claim, ClaimField, generate
 from app.llm import FallbackLLMClient, GeminiLLMClient, GroqLLMClient, LLMClient
 from app.memory import SessionStore, maybe_summarise, redact
@@ -137,7 +146,171 @@ def handle_turn(
 ) -> dict[str, Any]:
     """Process one conversational turn enforcing rules R1-R10."""
     s = store.load(session_id)
+    raw_message = message
     msg = redact(message)
+    effective_lang = "kn" if (language == "kn" or re.search(r"[\u0C80-\u0CFF]", msg)) else "en"
+
+    def _save_and_return(
+        *,
+        reply_text: str,
+        resp_type: str,
+        service: str | None,
+        options: list[str] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+        forms: list[dict[str, Any]] | None = None,
+        assist_prompt: str | None = None,
+        assist_state_meta: dict[str, Any] | None = None,
+        assist_draft_updates: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        s.turns += [{"role": "user", "text": msg}, {"role": "assistant", "text": reply_text}]
+        maybe_summarise(s, llm, window=settings.window, summarise_after=settings.summarise_after)
+        store.save(s)
+        store.log_message(session_id, "user", msg, resp_type)
+        store.log_message(session_id, "assistant", reply_text, resp_type)
+        return {
+            "reply": reply_text,
+            "type": resp_type,
+            "service": service,
+            "options": options or [],
+            "sources": sources or [],
+            "forms": forms or [],
+            "assist_prompt": assist_prompt,
+            "assist_state": assist_state_meta,
+            "assist_draft_updates": assist_draft_updates or {},
+        }
+
+    # 0A. Handle response to "Do you need assistance in filling it?"
+    if s.pending_assist_offer and not s.pending:
+        yes_assist, mode_hint = is_affirmative_assist(msg)
+        if yes_assist:
+            svc = s.pending_assist_offer
+            mode = mode_hint or "form"
+            s.pending_assist_offer = None
+            reply_txt, new_state, meta = start_assist_session(
+                service_key=svc,
+                mode=mode,
+                language=effective_lang,
+            )
+            s.assist_state = new_state
+            offer_forms, _ = build_service_forms_payload(svc, language=effective_lang)
+            return _save_and_return(
+                reply_text=reply_txt,
+                resp_type="form_assist",
+                service=svc,
+                forms=offer_forms,
+                assist_state_meta=meta,
+            )
+        if is_negative_assist(msg):
+            svc = s.pending_assist_offer
+            s.pending_assist_offer = None
+            s.assist_state = None
+            reply_txt = (
+                "ಸರಿ! ಮೇಲಿನ ಖಾಲಿ ಅಧಿಕೃತ PDF ನಮೂನೆಯನ್ನು ನೀವು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ ಸ್ವತಃ ಭರ್ತಿ ಮಾಡಬಹುದು. "
+                "ಬೇರೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ಕೇಳಿ."
+                if effective_lang == "kn"
+                else (
+                    "No problem! You can download the blank official PDF form above anytime "
+                    "and fill it out yourself. Let me know if you need anything else."
+                )
+            )
+            return _save_and_return(reply_text=reply_txt, resp_type="chat", service=svc)
+
+    # 0B. Handle active guided form/letter filling turns
+    if s.assist_state and not s.pending:
+        if is_cancel_assist(msg):
+            cancel_svc = str(s.assist_state.get("service") or "") or None
+            s.assist_state = None
+            reply_txt = (
+                "ಫಾರ್ಮ್ ಭರ್ತಿ ಸಹಾಯವನ್ನು ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ. "
+                "ಬೇರೆ ಯಾವುದೇ ಸೇವೆಯ ಬಗ್ಗೆ ಸಹಾಯ ಬೇಕಿದ್ದರೆ ತಿಳಿಸಿ."
+                if effective_lang == "kn"
+                else (
+                    "Okay, I've cancelled the form-filling session. "
+                    "Let me know if you need help with anything else."
+                )
+            )
+            return _save_and_return(reply_text=reply_txt, resp_type="chat", service=cancel_svc)
+
+        # If user asks an unrelated civic question, exit assist and answer normally
+        is_civic_q = ":" not in msg and bool(
+            re.search(
+                r"\b(?:fee|fees|cost|document|documents|procedure|office|address|tell me about)\b",
+                msg.lower(),
+            )
+        )
+        if not is_civic_q:
+            reply_txt, new_state, draft_updates, meta = process_assist_turn(
+                raw_message,
+                s.assist_state,
+                llm=llm,
+                language=effective_lang,
+            )
+            active_svc = str(new_state.get("service") or s.active_service or "")
+            s.assist_state = new_state
+            forms_list, _ = build_service_forms_payload(active_svc, language=effective_lang)
+            return _save_and_return(
+                reply_text=reply_txt,
+                resp_type="form_assist",
+                service=active_svc or None,
+                forms=forms_list,
+                assist_state_meta=meta,
+                assist_draft_updates=draft_updates,
+            )
+        s.assist_state = None
+
+    # 0C. Handle explicit request for official form or application letter in chat
+    if not s.pending and not s.assist_state:
+        req_kind, req_svc = is_explicit_form_or_letter_request(msg, s.active_service)
+        if req_kind and req_svc and req_svc in catalog:
+            s.active_service = req_svc
+            req_forms, req_assist_prompt = build_service_forms_payload(
+                req_svc, language=effective_lang
+            )
+            if req_kind == "letter" and re.search(
+                r"\b(?:draft|write|generate|prepare|help)\b", msg.lower()
+            ):
+                reply_txt, new_state, meta = start_assist_session(
+                    service_key=req_svc,
+                    mode="letter",
+                    language=effective_lang,
+                )
+                s.assist_state = new_state
+                return _save_and_return(
+                    reply_text=reply_txt,
+                    resp_type="form_assist",
+                    service=req_svc,
+                    forms=req_forms,
+                    assist_state_meta=meta,
+                )
+            if req_forms:
+                s.pending_assist_offer = req_svc
+                svc_label = str(catalog[req_svc].get("label") or req_svc)
+                reply_txt = (
+                    f"**{svc_label}** ಅಧಿಕೃತ ಅರ್ಜಿ ನಮೂನೆಗಳು ಕೆಳಗೆ ಲಭ್ಯವಿವೆ. {req_assist_prompt}"
+                    if effective_lang == "kn"
+                    else (
+                        f"Here are the official application form(s) for **{svc_label}** "
+                        "(you can download the blank PDF directly below)."
+                        f"\n\n{req_assist_prompt}"
+                    )
+                )
+                return _save_and_return(
+                    reply_text=reply_txt,
+                    resp_type="chat",
+                    service=req_svc,
+                    options=(
+                        [
+                            "Yes, help me fill the form",
+                            "Yes, draft application letter",
+                            "No, I'll fill it myself",
+                        ]
+                        if effective_lang == "en"
+                        else ["ಹೌದು, ಸಹಾಯ ಬೇಕು", "ಬೇಡ"]
+                    ),
+                    forms=req_forms,
+                    assist_prompt=req_assist_prompt,
+                )
+
     u = None
     if (
         settings.llm_provider != "fake"
@@ -153,6 +326,8 @@ def handle_turn(
         settings.llm_provider != "fake"
         and isinstance(llm, (GroqLLMClient, GeminiLLMClient, FallbackLLMClient))
         and not s.pending
+        and not s.turns
+        and not s.slots
     )
     cache_key: tuple[Any, ...] | None = None
     if cache_eligible:
@@ -164,6 +339,7 @@ def handle_turn(
         cache_key = (
             norm_q,
             cache_svc_scope,
+            language or "",
             settings.llm_provider,
             model_id,
             settings.conf_min,
@@ -178,6 +354,9 @@ def handle_turn(
                 s.slots = {}
             s.pending = cached_res.get("_pending")
             s.clarify_count = 1 if s.pending else 0
+            s.pending_assist_offer = (
+                cached_res.get("service") if cached_res.get("forms") else None
+            )
             s.turns += [
                 {"role": "user", "text": msg},
                 {"role": "assistant", "text": cached_res["reply"]},
@@ -276,7 +455,7 @@ def handle_turn(
                     partial,
                     wanted_fields,
                     chunks,
-                    include_eligibility=not u.info_needs,
+                    include_eligibility="eligibility" in u.info_needs,
                 )
             if not kept:
                 reply = NOT_FOUND
@@ -295,18 +474,32 @@ def handle_turn(
     if kind in ("answer", "not_found"):
         reply = translate_if_needed(reply, u.language, llm)
 
+    forms_items: list[dict[str, Any]] = []
+    assist_prompt: str | None = None
+    if kind == "answer" and s.active_service:
+        forms_items, assist_prompt = build_service_forms_payload(
+            s.active_service, language=u.language or effective_lang
+        )
+        s.pending_assist_offer = s.active_service if forms_items else None
+    elif kind in ("clarify", "out_of_scope", "fallback_menu"):
+        s.pending_assist_offer = None
+
     s.turns += [{"role": "user", "text": msg}, {"role": "assistant", "text": reply}]
     maybe_summarise(s, llm, window=settings.window, summarise_after=settings.summarise_after)
     store.save(s)
     store.log_message(session_id, "user", msg, kind)
     store.log_message(session_id, "assistant", reply, kind)
 
-    result = {
+    result: dict[str, Any] = {
         "reply": reply,
         "type": kind,
         "service": s.active_service,
         "options": options,
         "sources": [sr.model_dump() for sr in source_refs],
+        "forms": forms_items,
+        "assist_prompt": assist_prompt,
+        "assist_state": None,
+        "assist_draft_updates": {},
     }
     if cache_key is not None and kind in ("answer", "clarify"):
         with _CACHE_LOCK:

@@ -36,5 +36,18 @@
   "voiceStop": "Stop audio",
   "voiceMicUnavailable": "Microphone access was denied or is unavailable in this browser. You can type below instead.",
   "voiceSpokenPrefix": "Voice query",
-  "voiceEmptySub": "Speak naturally in English or Kannada, or type a question below."
+  "voiceEmptySub": "Speak naturally in English or Kannada, or type a question below.",
+  "letterNavBtn": "Letter Draft",
+  "officialFormsHeading": "Official Application Forms & Verified Drafts",
+  "officialGovtBadge": "Official Govt PDF",
+  "verifiedDraftBadge": "Verified MCC Draft",
+  "downloadBlankPdf": "Download Blank PDF",
+  "assistQuestionDefault": "Do you need assistance in filling it?",
+  "assistYesForm": "Yes, help me fill the form",
+  "assistYesLetter": "Yes, draft application letter",
+  "assistNoThanks": "No, I'll fill it myself",
+  "downloadFilledPdf": "Download Print-Ready PDF",
+  "printSignNote": "Print this verified PDF and sign at the signature line — ready for submission.",
+  "quickFillToggle": "Review / Edit Fields",
+  "cancelAssist": "Cancel"
 }

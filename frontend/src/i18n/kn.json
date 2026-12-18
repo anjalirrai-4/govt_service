@@ -36,5 +36,18 @@
   "voiceStop": "ನಿಲ್ಲಿಸಿ",
   "voiceMicUnavailable": "ಮೈಕ್ರೋಫೋನ್ ಅನುಮತಿ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ.",
   "voiceSpokenPrefix": "ಧ್ವನಿ ಪ್ರಶ್ನೆ",
-  "voiceEmptySub": "ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ನೇರವಾಗಿ ಮಾತನಾಡಿ ಅಥವಾ ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ."
+  "voiceEmptySub": "ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ನೇರವಾಗಿ ಮಾತನಾಡಿ ಅಥವಾ ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ.",
+  "letterNavBtn": "ಅರ್ಜಿ ಪತ್ರ",
+  "officialFormsHeading": "ಅಧಿಕೃತ ಅರ್ಜಿ ನಮೂನೆಗಳು ಮತ್ತು ಪರಿಶೀಲಿಸಿದ ಕರಡುಗಳು",
+  "officialGovtBadge": "ಅಧಿಕೃತ ಸರ್ಕಾರಿ PDF",
+  "verifiedDraftBadge": "ಪರಿಶೀಲಿಸಿದ MCC ಕರಡು",
+  "downloadBlankPdf": "ಖಾಲಿ PDF ಡೌನ್‌ಲೋಡ್",
+  "assistQuestionDefault": "ಅರ್ಜಿಯನ್ನು ಭರ್ತಿ ಮಾಡಲು ನಿಮಗೆ ಸಹಾಯ ಬೇಕೇ?",
+  "assistYesForm": "ಹೌದು, ಫಾರ್ಮ್ ಭರ್ತಿ ಮಾಡಲು ಸಹಾಯ ಮಾಡಿ",
+  "assistYesLetter": "ಹೌದು, ಅರ್ಜಿ ಪತ್ರ ತಯಾರಿಸಿ",
+  "assistNoThanks": "ಬೇಡ, ನಾನೇ ಭರ್ತಿ ಮಾಡುತ್ತೇನೆ",
+  "downloadFilledPdf": "ಮುದ್ರಣಕ್ಕೆ ಸಿದ್ಧವಾದ PDF ಡೌನ್‌ಲೋಡ್",
+  "printSignNote": "ಈ ಪರಿಶೀಲಿಸಿದ PDF ಅನ್ನು ಪ್ರಿಂಟ್ ತೆಗೆದು ಸಹಿ ಮಾಡಿ ಸಲ್ಲಿಸಿ.",
+  "quickFillToggle": "ವಿವರಗಳನ್ನು ಪರಿಶೀಲಿಸಿ / ತಿದ್ದುಪಡಿ ಮಾಡಿ",
+  "cancelAssist": "ರದ್ದುಮಾಡಿ"
 }
