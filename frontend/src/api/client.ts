@@ -92,7 +92,10 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api"
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+  const timeoutId = window.setTimeout(
+    () => controller.abort(new Error("Request timed out. Please try again.")),
+    90_000
+  );
   try {
     const resp = await fetch(`${API_BASE}${path}`, {
       ...init,

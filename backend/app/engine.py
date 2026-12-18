@@ -368,8 +368,8 @@ def handle_turn(
 
     if u is None:
         u = understand(s, msg, catalog=catalog, llm=llm, window=settings.window)
-    if language == "kn":
-        u.language = "kn"
+    if language in ("en", "kn"):
+        u.language = language
 
     # State update: reset slots only when switching between two different services (Section 8.6)
     if u.service in catalog and u.service != s.active_service:
