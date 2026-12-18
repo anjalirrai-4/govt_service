@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Mic, Send, Square } from "lucide-react";
 import type { UiStrings } from "../i18n";
 
@@ -8,10 +8,9 @@ interface ComposerProps {
   recording: boolean;
   elapsedSec: number;
   transcribing: boolean;
+  liveTranscript?: string;
   onToggleVoice: () => void;
   onSend: (message: string) => void;
-  prefillText?: string | null;
-  onPrefillConsumed?: () => void;
 }
 
 export function Composer({
@@ -20,19 +19,12 @@ export function Composer({
   recording,
   elapsedSec,
   transcribing,
+  liveTranscript,
   onToggleVoice,
   onSend,
-  prefillText,
-  onPrefillConsumed,
 }: ComposerProps) {
   const [value, setValue] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
-
-  useEffect(() => {
-    if (!prefillText) return;
-    setValue((prev) => (prev.trim() ? `${prev.trim()} ${prefillText}` : prefillText));
-    onPrefillConsumed?.();
-  }, [prefillText, onPrefillConsumed]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -100,7 +92,7 @@ export function Composer({
         <textarea
           id="query-input"
           rows={2}
-          value={value}
+          value={recording && liveTranscript ? liveTranscript : value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
           disabled={disabled || recording}

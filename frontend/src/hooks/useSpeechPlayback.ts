@@ -98,43 +98,48 @@ export function useSpeechPlayback() {
       cancelledRef.current = false;
       if (!payload.speechText.trim()) return;
 
+      const speakBrowser = () => {
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          const available =
+            voicesRef.current.length > 0
+              ? voicesRef.current
+              : window.speechSynthesis.getVoices();
+          const chosen = pickCalmVoice(available, payload.speechLang || "en-IN");
+          const sentences = splitSpeechSentences(payload.speechText);
+          setPlayingId(payload.id);
+
+          sentences.forEach((sentence, idx) => {
+            const utt = new SpeechSynthesisUtterance(sentence);
+            utt.lang = payload.speechLang || "en-IN";
+            utt.rate = 0.96;
+            utt.pitch = 0.92;
+            utt.volume = 0.95;
+            if (chosen) utt.voice = chosen;
+            if (idx === sentences.length - 1) {
+              utt.onend = () => {
+                if (!cancelledRef.current) setPlayingId(null);
+              };
+            }
+            utt.onerror = () => {
+              if (!cancelledRef.current) setPlayingId(null);
+            };
+            window.speechSynthesis.speak(utt);
+          });
+          window.speechSynthesis.resume?.();
+        }
+      };
+
       if (payload.audioBase64 && payload.audioMimeType) {
         const audio = new Audio(`data:${payload.audioMimeType};base64,${payload.audioBase64}`);
         audioRef.current = audio;
         setPlayingId(payload.id);
         audio.onended = () => setPlayingId(null);
-        audio.onerror = () => setPlayingId(null);
-        void audio.play().catch(() => setPlayingId(null));
+        audio.onerror = () => speakBrowser();
+        void audio.play().catch(() => speakBrowser());
         return;
       }
 
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        const available =
-          voicesRef.current.length > 0
-            ? voicesRef.current
-            : window.speechSynthesis.getVoices();
-        const chosen = pickCalmVoice(available, payload.speechLang || "en-IN");
-        const sentences = splitSpeechSentences(payload.speechText);
-        setPlayingId(payload.id);
-
-        sentences.forEach((sentence, idx) => {
-          const utt = new SpeechSynthesisUtterance(sentence);
-          utt.lang = payload.speechLang || "en-IN";
-          utt.rate = 0.86;
-          utt.pitch = 0.85;
-          utt.volume = 0.94;
-          if (chosen) utt.voice = chosen;
-          if (idx === sentences.length - 1) {
-            utt.onend = () => {
-              if (!cancelledRef.current) setPlayingId(null);
-            };
-          }
-          utt.onerror = () => {
-            if (!cancelledRef.current) setPlayingId(null);
-          };
-          window.speechSynthesis.speak(utt);
-        });
-      }
+      speakBrowser();
     },
     [stop]
   );

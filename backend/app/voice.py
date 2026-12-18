@@ -238,7 +238,6 @@ class GroqSttClient:
             raise ValueError("GROQ_API_KEY must be set for GroqSttClient")
         self.api_key = api_key
         self.model = model
-        self._post = http_post or requests.post
         self._session = requests.Session() if http_post is None else None
         self._post = http_post or self._session.post  # type: ignore[union-attr]
 
@@ -457,7 +456,6 @@ class VoiceService:
         if not audio_bytes:
             raise ValueError("Empty audio payload")
 
-        use_sarvam = self.sarvam is not None and self.settings.voice_provider in ("auto", "sarvam")
         use_sarvam = (
             self.sarvam is not None
             and not self._sarvam_stt_disabled
@@ -468,9 +466,6 @@ class VoiceService:
             try:
                 return self.sarvam.transcribe(audio_bytes, mime_type=mime_type, language=language)
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Sarvam STT failed (%s); falling back to Groq Whisper", type(exc).__name__
-                )
                 status = getattr(getattr(exc, "response", None), "status_code", None)
                 if status in (401, 402, 403):
                     self._sarvam_stt_disabled = True

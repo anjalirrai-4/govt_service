@@ -1,8 +1,31 @@
 # MCC AI Service Assistant
 
-Grounded civic service guidance desk for **Mangaluru City Corporation (MCC)**. Helps citizens ask in ordinary language (English or Kannada) which department, documents, step-by-step procedure, verified fees, and official forms/links apply to municipal services—with visible citations and zero guessing.
+A bilingual (**English & Kannada**), citation-grounded civic service platform for **Mangaluru City Corporation (MCC)**. The assistant guides citizens through municipal procedures with zero hallucination, checks eligibility interactively before retrieving official documents, and generates print-and-sign **PDF application forms and formal letters** for MCC counters and Karnataka eJanMa services.
 
-> **Guidance only.** Until official MCC PDFs, URLs, department contacts, and fee schedules are supplied (see [NEEDS_FROM_USER.md](NEEDS_FROM_USER.md)), the system seeds empty service placeholders and responds `"Could not be verified from official sources"` rather than inventing facts.
+---
+
+## Why This Project
+
+Municipal workflows are often fragmented across multiple portals, statutory circulars, and multi-page forms. Citizens frequently face rejected applications due to missing enclosures, wrong office counters, or misunderstood fee tiers.
+
+This system addresses those gaps with four production guarantees:
+
+1. **Strict Grounding & Deterministic Verification:** All municipal fees, statutory timelines, department contacts, and portal URLs are retrieved from verified MCC/eJanMa sources and deterministically cross-checked against source chunks before rendering. Unverified claims are never guessed.
+2. **Pre-Retrieval Eligibility & Exact-Path Guidance:** Rather than dumping generic rules or every conditional branch, the assistant behaves conversationally—handling general chat naturally while gathering jurisdiction (MCC limits), applicant role, and case parameters when a civic service is requested, then returning only the exact applicable path.
+3. **Official Forms & Print-Ready PDF Automation:** Delivers downloadable blank official PDFs and optional guided autofill for **Karnataka eJanMa Form No. 1 (Birth Report)** and **Form No. 2 (Death Report)** (coordinate-accurate overlays onto the statutory forms), **MCC Property Tax (SAS)** and **Trade Licence** verified draft forms, and **Formal Application Letters**—formatted for immediate printing and physical signature.
+4. **Privacy-First Persistence & Low-Latency Voice:** Mobile numbers, emails, and Aadhaar numbers are redacted before saving session logs (`sessions` and `message_log`), while in-memory extraction populates downloadable PDFs cleanly. Voice interaction uses instant browser Web Speech STT/TTS by default, with optional cloud fallback (Sarvam AI / Groq Whisper).
+
+---
+
+## Core Capabilities
+
+| Area | Details |
+|---|---|
+| **Supported Services** | Birth Certificate (`eJanMa`), Death Certificate (`eJanMa`), Property Tax (`SAS`), Trade Licence, and General MCC Applications |
+| **Hybrid Retrieval** | Reciprocal Rank Fusion (RRF) over ChromaDB (`intfloat/multilingual-e5-small`), `BM25Plus` keyword search, and structured PostgreSQL records |
+| **PDF Forms & Letters** | Direct coordinate overlay on statutory `Form-1` / `Form-2` PDFs; paginated A4 verified MCC draft forms and formal letters via PyMuPDF (`Noto Sans Kannada` + Latin) |
+| **Voice Pipeline** | Instant browser `SpeechRecognition` + `SpeechSynthesis` (`en-IN` / `kn-IN`) with `MediaRecorder` + Sarvam AI / Groq Whisper fallback |
+| **Verification & Safety** | Deterministic verification of citations, numbers, and URLs; prompt-injection defense; per-IP sliding-window rate limiting; PII redaction |
 
 ---
 
@@ -10,163 +33,194 @@ Grounded civic service guidance desk for **Mangaluru City Corporation (MCC)**. H
 
 ```mermaid
 flowchart TD
-    U[Citizen: React + Tailwind UI] -->|POST /chat| API[FastAPI Backend + Rate Limiter]
-    API --> MEM[1. Load Session & Redact PII<br/>PostgreSQL JSONB + message_log]
-    MEM --> UND[2. Understand Query<br/>LLM JSON Schema @ temp=0]
-    UND --> GATE{3. Clarification & Scope Gate}
-    GATE -->|Out of scope| OOS[Service Menu + Scope Notice]
-    GATE -->|Unknown / Low Conf / Missing Slot| CLAR[Ask 1 Question + 1-4 Options<br/>Max 2 -> Fallback Menu]
-    GATE -->|Resolved Service| RET[4. Hybrid Retrieval RRF<br/>Chroma e5 Cosine + BM25Plus + PostgreSQL DB]
-    RET --> THR{5. Score >= MIN_RETRIEVAL_SCORE?}
-    THR -->|No| NF[Not Found / Refusal Template]
-    THR -->|Yes| GEN[6. Grounded Generation<br/>Claims with source_ids + Untrusted Data Rule]
-    GEN --> VER[7. Deterministic Verify<br/>Check source_ids, verbatim numbers & URLs]
-    VER --> REN[8. Render Service Sheet + Sources<br/>Freshness/Stale Check + Safe Translation]
-    REN --> SAVE[9. Save Redacted Turn & Summarise]
-    SCH[APScheduler Weekly Cron] -->|Refresh allowed_domains| RET
+    U["Citizen (React + Tailwind UI)"] -->|POST /chat| API["FastAPI Backend + Rate Limiter"]
+    API --> MEM["Load Session & Redact PII (PostgreSQL)"]
+    MEM --> ASS{"Active Form / Letter Assist?"}
+    ASS -->|Yes| PDF_EXT["Extract Details in Memory -> Autofill PDF"]
+    ASS -->|No| UND["NLU Understanding (JSON Schema @ temp=0)"]
+    UND --> GATE{"Casual Chat / Missing Eligibility?"}
+    GATE -->|Casual or Gathering| CHAT["Conversational Reply / Ask Eligibility & Area"]
+    GATE -->|Confirmed Case| RET["Hybrid Retrieval (Chroma e5 + BM25 + PostgreSQL)"]
+    RET --> GEN["Grounded Claim Generation (Exact Path Only)"]
+    GEN --> VER["Deterministic Verification (IDs, Numbers, URLs)"]
+    VER --> REN["Render Service Sheet + Official Forms Offer"]
+    SCH["APScheduler Weekly Cron"] -->|Refresh allowed_domains| RET
 ```
-
-## Repository Layout
-
-- `backend/` — FastAPI app, conversation engine (`understanding.py`, `generation.py`, `verify.py`, `render.py`, `memory.py`, `engine.py`), hybrid retrieval (`retrieval/`), ingestion & scheduler (`ingest/`), DB schema & seed (`db/`), and pytest suite (`tests/`).
-- `frontend/` — Vite + React + Tailwind civic service-sheet UI with English/Kannada i18n, self-hosted `@fontsource` typography (`Source Serif 4`, `Inter`, `Noto Sans Kannada`), keyboard shortcuts (`1`-`4`), and accessible mobile `<dialog>` drawer.
-- `data/` — Official `sources.yaml` (empty placeholders by default), `pdfs/` subfolders, and `eval/test_set.jsonl`.
-- `eval/` — Offline evaluation harness (`eval/run_eval.py`) reporting Section 12 metrics on synthetic fixtures.
-- `tests/fixtures/` — Clearly synthetic fixtures (`Test Service A`, `TEST-FEE-123`) used only in tests and offline evaluation.
-- `scripts/e2e_api_check.sh` — Multi-turn `curl` verification script.
 
 ---
 
-## Setup & Running with Docker
+## Repository Structure
 
-1. Copy the environment template:
-   ```bash
-   cp .env.example .env
-   ```
-2. Configure `.env`:
-   - For offline/deterministic testing, leave `LLM_PROVIDER=fake`.
-   - For live generation with fallback, set `LLM_PROVIDER=groq` (`GROQ_API_KEY=...`, `GROQ_MODEL=qwen/qwen3.8-27b`) with `GEMINI_API_KEY=...` (`GEMINI_MODEL=gemini-3.5-flash-lite`) as fallback (or set `LLM_PROVIDER=gemini` to use Gemini primary with Groq fallback).
-   - For multilingual voice, set `VOICE_PROVIDER=auto` and provide `SARVAM_API_KEY` / `GROQ_API_KEY` (`whisper-large-v3-turbo` fallback).
-   - Set a strong `ADMIN_KEY` for `POST /admin/ingest`.
-   - Default host port mappings in `docker-compose.yml` are `FRONTEND_PORT=3000` and `BACKEND_PORT=8001`.
-3. Start PostgreSQL, backend, and frontend:
-   ```bash
-   # Build and start everything
-   docker compose up -d --build
+```text
+.
+├── backend/
+│   ├── app/
+│   │   ├── main.py             # FastAPI routes (/chat, /forms, /letter, /voice, /admin)
+│   │   ├── engine.py           # Conversational turn orchestration & assist gating
+│   │   ├── understanding.py    # NLU schema, casual chat fast-path, eligibility gating
+│   │   ├── generation.py       # Grounded exact-path claim generation
+│   │   ├── verify.py           # Deterministic citation, number & URL verification
+│   │   ├── render.py           # Service-sheet formatting, staleness & safe translation
+│   │   ├── form_assist.py      # Guided in-chat form/letter filling & extraction
+│   │   ├── forms_catalog.py    # Official MCC/eJanMa form & letter field schemas
+│   │   ├── pdf_docs.py         # PyMuPDF official PDF overlays & verified draft rendering
+│   │   ├── memory.py           # PostgreSQL/SQLite session store & PII redaction
+│   │   ├── voice.py            # Speech formatting, Sarvam AI, Groq Whisper & Edge TTS
+│   │   ├── db/                 # Schema, models & YAML seeding
+│   │   ├── ingest/             # PDF/web ingestion, chunking & APScheduler refresh
+│   │   └── retrieval/          # Hybrid vector, keyword & DB retrieval
+│   ├── tests/                  # Pytest suite (engine, API, retrieval, voice, PDFs, eval)
+│   └── Dockerfile
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── api/client.ts
+│   │   ├── components/         # ServiceSheetMessage, OfficialFormsPanel, FormAssistMessage, LetterGeneratorModal
+│   │   ├── hooks/              # useVoiceRecorder (Web Speech + MediaRecorder), useSpeechPlayback
+│   │   └── i18n/               # English & Kannada translations
+│   ├── nginx.conf              # Static hosting + /api/* reverse proxy to backend
+│   └── Dockerfile
+├── data/
+│   ├── sources.yaml            # Verified MCC/eJanMa sources & domain allowlist
+│   ├── pdfs/                   # Official user guides & service summaries
+│   ├── forms/                  # Statutory eJanMa blank PDF templates (Form-1, Form-2, Form-4, Form-4A)
+│   └── eval/test_set.jsonl     # 44-case offline evaluation suite
+├── scripts/
+│   ├── setup_official_hybrid_data.py
+│   └── e2e_api_check.sh
+├── eval/run_eval.py
+└── docker-compose.yml
+```
 
-   # Or rebuild using cached base images without pulling
-   docker compose build --pull=false && docker compose up -d
-   ```
-4. Open `http://localhost:3000` (or verify API health at `http://localhost:8001/health`).
+---
 
-### Useful Docker Commands
+## Quick Start (Docker Compose)
 
+### Prerequisites
+- Docker and Docker Compose v2
+- An API key for `GROQ_API_KEY` and/or `GEMINI_API_KEY` (or use `LLM_PROVIDER=fake` for offline testing)
+
+### 1. Configure Environment
 ```bash
-# Check container status
-docker compose ps
+cp .env.example .env
+```
+Edit `.env` and set your keys and security settings:
+```dotenv
+LLM_PROVIDER=groq
+GROQ_API_KEY=your_groq_api_key
+GEMINI_API_KEY=your_optional_gemini_fallback_key
+EMBED_PROVIDER=e5
+ADMIN_KEY=replace-with-a-strong-random-secret
+FRONTEND_ORIGIN=http://localhost:3000
+```
 
-# Follow backend and frontend logs
-docker compose logs -f backend frontend
+### 2. Build & Start Services
+```bash
+docker compose up -d --build
+```
+Services start on:
+- **Web UI:** `http://localhost:3000`
+- **Backend API:** `http://localhost:8001` (health check: `GET /health`)
 
-# Re-ingest PDFs & approved URLs from data/sources.yaml
+### 3. Ingest Official Data & Forms
+Populate/refresh official PDFs, eJanMa forms, structured DB records, and vector embeddings:
+```bash
 docker compose exec backend python -m app.ingest.cli
-
-# Stop all containers
-docker compose down
 ```
-
-### Port Forwarding (Share on Phone / Another Device)
-
-Because `frontend/nginx.conf` proxies `/api/*` internally to the backend, **only port `3000`** needs to be forwarded. Using an HTTPS tunnel also allows browser microphone access on mobile devices:
-
+Verify ingestion status:
 ```bash
-# Quick public HTTPS link using SSH
-ssh -R 80:localhost:3000 nokey@localhost.run
+curl -s http://localhost:3000/api/health
 ```
 
-Alternatively, in VS Code / IDE **Ports** panel, forward port `3000` and set visibility to **Public**.
-
 ---
 
-## Environment Variables
+## Local Development (Without Docker)
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `LLM_PROVIDER` | `fake` | `fake` (deterministic offline), `groq`, or `gemini` |
-| `GEMINI_API_KEY` | `""` | Google Gemini API key |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID |
-| `GROQ_API_KEY` | `""` | Groq API key (used as primary or automatic fallback) |
-| `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq model ID |
-| `VOICE_PROVIDER` | `auto` | `auto` (Sarvam if key set, else Groq Whisper STT + browser TTS), `sarvam`, `groq`, or `fake` |
-| `SARVAM_API_KEY` | `""` | Optional Sarvam AI key for Indian-accent/Kannada STT (`saaras:v4`) & TTS (`bulbul:v3`) |
-| `GROQ_STT_MODEL` | `whisper-large-v3-turbo` | Groq multilingual Whisper STT model |
-| `EMBED_PROVIDER` | `e5` | `e5` (`intfloat/multilingual-e5-small`) or `fake` (offline tests) |
-| `EMBED_MODEL` | `intfloat/multilingual-e5-small` | Sentence-transformers embedding model |
-| `DATABASE_URL` | `postgresql://mcc:mcc@db:5432/mcc` | PostgreSQL DSN (`sqlite:///...` supported for local tests) |
-| `CHROMA_DIR` | `/data/chroma` | Persistent ChromaDB directory |
-| `DATA_DIR` | `/data` | Directory holding `sources.yaml` and `pdfs/` |
-| `CONF_MIN` | `0.75` | Minimum understanding confidence before asking clarification |
-| `MIN_RETRIEVAL_SCORE` | `0.35` | Minimum cosine similarity required to use a chunk |
-| `MAX_CLARIFY` | `2` | Consecutive clarifications before showing service menu |
-| `WINDOW` | `6` | Recent verbatim turns retained in context |
-| `SUMMARISE_AFTER` | `14` | Turns before older history folds into <=80-word summary |
-| `STALE_DAYS` | `30` | Days before web sources display a Stale badge |
-| `WEB_REFRESH_CRON` | `0 3 * * 0` | Weekly UTC cron for APScheduler web refresh |
-| `ADMIN_KEY` | `""` | Secret header `X-Admin-Key` required for `POST /admin/ingest` |
-| `FRONTEND_ORIGIN` | `http://localhost:5173,http://localhost:3000` | Allowed CORS origins |
-| `RATE_LIMIT_PER_MIN` | `30` | Per-IP `/chat` requests per minute |
-
----
-
-## How to Ingest Official Data
-
-1. Populate `data/sources.yaml` with official MCC department names, PDF paths, approved URLs, and `allowed_domains`.
-2. Place official PDFs under `data/pdfs/<service_key>/`.
-3. Optionally insert verified `departments`, `service_links`, and `service_fees` rows into PostgreSQL.
-4. Run ingestion via CLI inside the backend container (or trigger `POST /admin/ingest` with `X-Admin-Key`):
-   ```bash
-   docker compose exec backend python -m app.ingest.cli
-   ```
-   Re-running ingestion is idempotent; unchanged PDFs/pages are skipped, and scanned PDFs with no extractable text are flagged in the output for manual OCR.
-
----
-
-## Running Tests & Linters
-
-### Backend (offline, no API key required)
+### Backend
 ```bash
 cd backend
-.venv/bin/ruff check app tests
-.venv/bin/mypy app
-.venv/bin/pytest -q
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+uvicorn app.main:app --reload --port 8001
 ```
 
 ### Frontend
 ```bash
 cd frontend
-npm test
-npm run build
+npm ci
+npm run dev
 ```
 
-### End-to-End API Script (against running Docker stack)
+---
+
+## API Overview
+
+| Method & Path | Description |
+|---|---|
+| `GET /health` | Service health, vector store count, and active LLM provider |
+| `GET /services` | List configured MCC civic services and department metadata |
+| `POST /chat` | Process conversational turn, eligibility check, RAG answer, or guided form assist |
+| `GET /forms` | Retrieve schemas, fields, and enclosures for all forms and application letters |
+| `GET /forms/{form_id}/blank` | Download blank official PDF (`birth_form_1`, `death_form_2`, `property_tax_sas`, `trade_licence_app`, etc.) |
+| `POST /forms/{form_id}/fill` | Autofill an official form and download a print-and-sign PDF |
+| `POST /letter/generate` | Validate details and generate an editable MCC application letter draft |
+| `POST /letter/pdf` | Render an application letter onto verified MCC draft paper as an A4 PDF |
+| `POST /voice/transcribe` | Transcribe fallback audio recordings with PII redaction |
+| `POST /voice/tts` | Optional cloud TTS synthesis |
+| `GET /sessions/{session_id}` | Retrieve redacted session history |
+| `DELETE /sessions/{session_id}` | Delete session state and message logs |
+| `POST /admin/ingest` | Protected (`X-Admin-Key`) trigger for PDF/web re-ingestion |
+
+---
+
+## Environment Reference
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `fake` | `groq`, `gemini`, or `fake` (deterministic offline mode) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | `""` / `qwen/qwen3.8-27b` | Primary or fallback Groq LLM configuration |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `""` / `gemini-3.5-flash-lite` | Primary or fallback Gemini LLM configuration |
+| `VOICE_PROVIDER` | `auto` | `auto`, `sarvam`, `groq`, or `fake` |
+| `SARVAM_API_KEY` | `""` | Optional Sarvam AI key for cloud Kannada/Indian English STT & TTS |
+| `EMBED_PROVIDER` | `e5` | `e5` (`intfloat/multilingual-e5-small`) or `fake` |
+| `DATABASE_URL` | `postgresql://mcc:mcc@db:5432/mcc` | PostgreSQL DSN (`sqlite:///...` supported for tests) |
+| `CHROMA_DIR` / `DATA_DIR` | `/data/chroma` / `/data` | Persistent vector store and data directory |
+| `CONF_MIN` / `MIN_RETRIEVAL_SCORE` | `0.75` / `0.35` | Confidence and retrieval similarity gates |
+| `STALE_DAYS` | `30` | Threshold before web sources display a stale indicator |
+| `WEB_REFRESH_CRON` | `0 3 * * 0` | Weekly UTC schedule for approved web source refresh |
+| `ADMIN_KEY` | `""` | Secret required in `X-Admin-Key` header for `/admin/ingest` |
+| `FRONTEND_ORIGIN` | `http://localhost:5173,http://localhost:3000` | Comma-separated CORS allowlist |
+| `RATE_LIMIT_PER_MIN` | `30` | Per-IP rate limit for `/chat` and `/voice/chat` |
+
+---
+
+## Testing, Quality & Evaluation
+
 ```bash
+# Backend unit, API, PDF, voice & eval tests
+backend/.venv/bin/pytest backend/tests -q
+
+# Backend lint & static type checking
+cd backend && .venv/bin/ruff check app tests && .venv/bin/mypy app
+
+# Frontend type-check, production build & unit tests
+cd frontend && npm run build && npm test -- --run
+
+# Offline RAG & citation evaluation harness (44 cases)
+backend/.venv/bin/python eval/run_eval.py
+
+# Live API smoke check (against running stack)
 ./scripts/e2e_api_check.sh http://localhost:8001
 ```
 
 ---
 
-## Running Evaluation
+## Deployment
 
-```bash
-backend/.venv/bin/python eval/run_eval.py
-```
-Evaluates 44 synthetic test cases in `data/eval/test_set.jsonl` against `tests/fixtures/eval_synthetic_kb.json` and reports clarification precision/recall, unsupported refusal rate, citation validity, follow-up resolution accuracy, and retrieval hit-rate@5 per service.
-
----
-
-## Honest Limitations
-
-- **No pre-loaded MCC content:** Per project rules, no municipal URLs, fees, contacts, or procedures were invented. Until official documents are provided and ingested, queries return `"Could not be verified from official sources"`.
-- **Scanned PDFs require manual OCR:** PyMuPDF detects image-only PDFs and emits a warning rather than silently indexing empty text.
-- **Kannada UI & translations:** Kannada UI strings in `frontend/src/i18n/kn.json` and offline `FakeLLMClient` phrases should be reviewed by a native Kannada speaker before public release.
-- **Online Gemini & E5 evaluation:** Offline tests and the starter eval harness run against `FakeLLMClient` and `FakeEmbedder`; once official MCC documents and a `GEMINI_API_KEY` are supplied, thresholds (`CONF_MIN`, `MIN_RETRIEVAL_SCORE`) should be tuned against real queries.
+- **HTTPS Requirement for Voice:** Browser microphone APIs (`SpeechRecognition` and `getUserMedia`) require `https://` in production (or `http://localhost` locally). Place a reverse proxy with TLS (such as Caddy, Nginx + Certbot, or Cloudflare Tunnel) in front of port `3000`:
+  ```bash
+  cloudflared tunnel --url http://localhost:3000
+  ```
+- **Resource Sizing:** Allocate at least **2 GB RAM** when running with `EMBED_PROVIDER=e5` (PyTorch CPU + `multilingual-e5-small` + ChromaDB + PostgreSQL).
+- **Persistent Volumes:** Preserve `etp_pgdata`, `etp_chroma_data`, and `./data` across container rebuilds (`docker compose up -d --build`).

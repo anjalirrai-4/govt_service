@@ -114,11 +114,11 @@ export function HeaderBar({
             type="button"
             onClick={onOpenLetterGenerator}
             disabled={disabled}
-            title="AI Application Letter Generator"
+            title={strings.letterNavBtn}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-civic border border-border bg-paper px-3 text-xs font-medium text-ink transition-colors hover:border-primary hover:bg-primary-tint disabled:opacity-50"
           >
             <FileText className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>Letter</span>
+            <span>{strings.letterNavBtn}</span>
           </button>
 
           <button

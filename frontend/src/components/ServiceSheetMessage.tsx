@@ -12,13 +12,14 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import type { ReplyType, SourceRef } from "../api/client";
-import type { UiStrings } from "../i18n";
+import type { FormRef, ReplyType, SourceRef } from "../api/client";
+import type { UiLang, UiStrings } from "../i18n";
 import {
   parseServiceSheet,
   type ServiceSheetItem,
   type ServiceSheetSection,
 } from "../utils/parseServiceSheet";
+import { OfficialFormsPanel } from "./OfficialFormsPanel";
 import { SourcesList } from "./SourcesList";
 
 interface ServiceSheetMessageProps {
@@ -26,9 +27,15 @@ interface ServiceSheetMessageProps {
   reply: string;
   type: ReplyType;
   sources: SourceRef[];
+  forms?: FormRef[];
+  assistPrompt?: string | null;
+  isLatest?: boolean;
+  disabled?: boolean;
+  lang: UiLang;
   strings: UiStrings;
   isPlaying?: boolean;
   onToggleSpeak?: () => void;
+  onSelectAssistChoice?: (choiceText: string) => void;
 }
 
 const URL_SPLIT_RE = /(https?:\/\/[^\s)\]]+)/g;
@@ -270,9 +277,15 @@ export function ServiceSheetMessage({
   reply,
   type,
   sources,
+  forms = [],
+  assistPrompt,
+  isLatest = false,
+  disabled = false,
+  lang,
   strings,
   isPlaying,
   onToggleSpeak,
+  onSelectAssistChoice,
 }: ServiceSheetMessageProps) {
   const [sourcesOpen, setSourcesOpen] = useState(sources.length <= 3);
 
@@ -295,9 +308,22 @@ export function ServiceSheetMessage({
     return (
       <article className="civic-fade-in rounded-sheet border border-border bg-surface px-5 py-4 text-ink">
         <div className="flex items-start justify-between gap-3">
-          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink">{reply}</p>
+          <div className="min-w-0 flex-1 whitespace-pre-wrap text-[15px] leading-relaxed text-ink">
+            <TextWithBold text={reply} />
+          </div>
           {speakBtn}
         </div>
+        {forms.length > 0 && onSelectAssistChoice ? (
+          <OfficialFormsPanel
+            forms={forms}
+            assistPrompt={assistPrompt}
+            isLatest={isLatest}
+            disabled={disabled}
+            lang={lang}
+            strings={strings}
+            onSelectAssistChoice={onSelectAssistChoice}
+          />
+        ) : null}
       </article>
     );
   }
@@ -386,6 +412,18 @@ export function ServiceSheetMessage({
             </section>
           ))}
         </div>
+      ) : null}
+
+      {forms.length > 0 && onSelectAssistChoice ? (
+        <OfficialFormsPanel
+          forms={forms}
+          assistPrompt={assistPrompt}
+          isLatest={isLatest}
+          disabled={disabled}
+          lang={lang}
+          strings={strings}
+          onSelectAssistChoice={onSelectAssistChoice}
+        />
       ) : null}
 
       <SourcesList

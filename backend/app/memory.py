@@ -36,6 +36,8 @@ class Session(BaseModel):
     slots: dict[str, str] = Field(default_factory=dict)
     clarify_count: int = 0
     pending: dict[str, Any] | None = None
+    pending_assist_offer: str | None = None
+    assist_state: dict[str, Any] | None = None
 
 
 class SessionStore:

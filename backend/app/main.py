@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hmac
+import re
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request, status
+from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -17,11 +18,18 @@ from app.db.models import Database, ServiceInfo
 from app.db.seed import seed_from_sources
 from app.embeddings import get_embedder
 from app.engine import clear_answer_cache, handle_turn
+from app.forms_catalog import FORMS_CATALOG, LETTER_SPECS
 from app.ingest.cli import run_ingestion
 from app.ingest.scheduler import create_scheduler
 from app.ingest.vector_store import VectorStore
 from app.llm import LLMClient, get_llm_client
 from app.memory import Session, SessionStore, redact
+from app.pdf_docs import (
+    fill_official_form_pdf,
+    format_letter_text_deterministic,
+    generate_letter_pdf,
+    get_blank_form_pdf,
+)
 from app.ratelimit import SlidingWindowRateLimiter
 from app.render import SourceRef
 from app.retrieval.hybrid import HybridRetriever
@@ -42,7 +50,22 @@ class ChatRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=2000)
     include_audio: bool = False
+    cloud_tts: bool = False
     language: str | None = None
+
+
+class FormRef(BaseModel):
+    """Metadata for an official downloadable / fillable MCC form."""
+
+    form_id: str
+    service_key: str
+    title: str
+    subtitle: str
+    is_official_govt_pdf: bool
+    fillable: bool
+    template_ref: str
+    source_url: str
+    blank_pdf_url: str
 
 
 class ChatResponse(BaseModel):
@@ -53,11 +76,53 @@ class ChatResponse(BaseModel):
     service: str | None = None
     options: list[str] = Field(default_factory=list)
     sources: list[SourceRef] = Field(default_factory=list)
+    forms: list[FormRef] = Field(default_factory=list)
+    assist_prompt: str | None = None
+    assist_state: dict[str, Any] | None = None
+    assist_draft_updates: dict[str, Any] = Field(default_factory=dict)
     speech_text: str | None = None
     speech_lang: str | None = None
     audio_base64: str | None = None
     audio_mime_type: str | None = None
     tts_provider: str | None = None
+
+
+class LetterQuestion(BaseModel):
+    """Single clarifying question for application letter drafting."""
+
+    key: str
+    label: str
+
+
+class LetterInfoCheck(BaseModel):
+    """Structured check for missing service-specific facts in letter drafting."""
+
+    needs_info: bool = False
+    questions: list[LetterQuestion] = Field(default_factory=list)
+
+
+class LetterRequest(BaseModel):
+    """POST /letter/generate & POST /letter/pdf request body."""
+
+    full_name: str = Field(min_length=1, max_length=200)
+    address: str = Field(min_length=1, max_length=500)
+    phone: str = Field(default="", max_length=32)
+    email: str = Field(default="", max_length=128)
+    place: str = Field(default="Mangaluru", max_length=120)
+    letter_date: str = Field(default="", max_length=32)
+    service_key: str = Field(default="general", max_length=64)
+    reason: str = Field(default="", max_length=2000)
+    language: str = Field(default="en", max_length=16)
+    extra_details: dict[str, Any] = Field(default_factory=dict)
+    letter_text: str = Field(default="", max_length=12000)
+    use_ai_polish: bool = True
+
+
+class FormFillRequest(BaseModel):
+    """POST /forms/{form_id}/fill request body."""
+
+    values: dict[str, Any] = Field(default_factory=dict)
+    language: str = Field(default="en", max_length=16)
 
 
 class ServicesResponse(BaseModel):
@@ -237,128 +302,290 @@ def create_app(
                 detail="Guidance models are temporarily busy. Please try again in a moment.",
             ) from exc
         if body.include_audio:
-            cached_tts = app.state.voice_service.get_cached(
+            sp_text, sp_lang = to_speech_text(
                 result["reply"],
                 reply_type=result["type"],
+                lang=body.language,
             )
-            if cached_tts is not None:
-                result.update(cached_tts.model_dump())
-            elif app.state.voice_service.has_cloud_tts_available():
-                app.state.voice_service.warm_async(
+            result["speech_text"] = sp_text
+            result["speech_lang"] = sp_lang
+            result["tts_provider"] = "browser"
+            if body.cloud_tts:
+                cached_tts = app.state.voice_service.get_cached(
                     result["reply"],
                     reply_type=result["type"],
+                    language=body.language,
                 )
-            else:
-                sp_text, sp_lang = to_speech_text(
-                    result["reply"], reply_type=result["type"]
-                )
-                result["speech_text"] = sp_text
-                result["speech_lang"] = sp_lang
-                result["tts_provider"] = "browser"
+                if cached_tts is not None:
+                    result.update(cached_tts.model_dump())
+                elif app.state.voice_service.has_cloud_tts_available():
+                    app.state.voice_service.warm_async(
+                        result["reply"],
+                        reply_type=result["type"],
+                        language=body.language,
+                    )
         return ChatResponse.model_validate(result)
 
-    @app.post("/letter/generate")
-    def generate_letter(body: dict[str, Any]) -> dict[str, Any]:
-        """Check for missing service details or generate a formal MCC application letter."""
-        full_name = str(body.get("full_name") or "").strip()
-        address = str(body.get("address") or "").strip()
-        phone = str(body.get("phone") or "").strip()
-        email = str(body.get("email") or "").strip()
-        service_key = str(body.get("service_key") or "general").strip()
-        reason = str(body.get("reason") or "").strip()
-        language = str(body.get("language") or "en").strip()
-        extra_details: dict[str, Any] = body.get("extra_details") or {}
+    @app.get("/forms")
+    def list_forms_and_letter_specs() -> dict[str, Any]:
+        """Return official forms catalog and accurate letter draft schemas."""
+        forms_out = [
+            {
+                "form_id": f.form_id,
+                "service_key": f.service_key,
+                "title": f.title,
+                "title_kn": f.title_kn,
+                "subtitle": f.subtitle,
+                "subtitle_kn": f.subtitle_kn,
+                "is_official_govt_pdf": f.is_official_govt_pdf,
+                "fillable": f.fillable,
+                "template_ref": f.template_ref,
+                "source_url": f.source_url,
+                "blank_pdf_url": f"/forms/{f.form_id}/blank",
+                "enclosures": list(f.enclosures),
+                "fields": [
+                    {
+                        "key": fld.key,
+                        "label": fld.label,
+                        "label_kn": fld.label_kn,
+                        "field_type": fld.field_type,
+                        "required": fld.required,
+                        "placeholder": fld.placeholder,
+                        "options": list(fld.options),
+                        "section": fld.section,
+                    }
+                    for fld in f.fields
+                ],
+            }
+            for f in FORMS_CATALOG.values()
+        ]
+        letters_out = {
+            k: {
+                "service_key": spec.service_key,
+                "label": spec.label,
+                "label_kn": spec.label_kn,
+                "recipient_title": spec.recipient_title,
+                "recipient_address": spec.recipient_address,
+                "template_ref": spec.template_ref,
+                "request_types": list(spec.request_types),
+                "enclosures": list(spec.enclosures),
+                "fields": [
+                    {
+                        "key": fld.key,
+                        "label": fld.label,
+                        "label_kn": fld.label_kn,
+                        "field_type": fld.field_type,
+                        "required": fld.required,
+                        "placeholder": fld.placeholder,
+                        "options": list(fld.options),
+                    }
+                    for fld in spec.fields
+                ],
+            }
+            for k, spec in LETTER_SPECS.items()
+        }
+        return {"forms": forms_out, "letters": letters_out}
 
-        if not full_name or not address or not reason:
+    @app.get("/forms/{form_id}/blank")
+    def download_blank_form(form_id: str, language: str = "en") -> Response:
+        """Download blank official PDF form (actual govt PDF or verified MCC draft)."""
+        try:
+            pdf_bytes, filename = get_blank_form_pdf(
+                form_id, settings.data_dir, language=language
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown form '{form_id}'.",
+            ) from exc
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/forms/{form_id}/fill")
+    def download_filled_form(form_id: str, body: FormFillRequest) -> Response:
+        """Autofill an official form and return a print-and-sign PDF."""
+        try:
+            pdf_bytes, filename = fill_official_form_pdf(
+                form_id,
+                body.values,
+                settings.data_dir,
+                language=body.language,
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown form '{form_id}'.",
+            ) from exc
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/letter/generate")
+    def generate_letter(body: LetterRequest) -> dict[str, Any]:
+        """Validate service fields and generate an accurate formal MCC application letter."""
+        full_name = body.full_name.strip()
+        address = body.address.strip()
+        phone = body.phone.strip()
+        email = body.email.strip()
+        place = body.place.strip() or "Mangaluru"
+        letter_date = body.letter_date.strip()
+        service_key = body.service_key.strip() or "general"
+        reason = body.reason.strip()
+        language = "kn" if body.language.strip() == "kn" else "en"
+        extra_details: dict[str, Any] = {
+            k: str(v).strip()
+            for k, v in (body.extra_details or {}).items()
+            if str(v).strip()
+        }
+
+        if not full_name or not address:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Name, address, and reason are required.",
+                detail="Applicant full name and residential address are required.",
             )
 
-        dept_map = {
-            "birth_certificate": "The Registrar of Births and Deaths, Health Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
-            "death_certificate": "The Registrar of Births and Deaths, Health Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
-            "property_tax": "The Revenue Officer, Revenue Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
-            "trade_licence": "The Health Officer / Trade Licence Section, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
-        }
-        to_addr = dept_map.get(
-            service_key,
-            "The Commissioner, Mangaluru City Corporation, Lalbagh, Mangaluru - 575003",
-        )
+        spec = LETTER_SPECS.get(service_key, LETTER_SPECS["general"])
+        to_addr = f"{spec.recipient_title}, {spec.recipient_address.replace(chr(10), ', ')}"
 
-        if not extra_details:
+        # Check missing required service-specific fields deterministically first,
+        # and optionally enrich with LLM check only when reason is supplied alone.
+        missing_questions: list[dict[str, str]] = []
+        for fld in spec.fields:
+            if fld.required and fld.key not in extra_details and fld.key != "request_type":
+                missing_questions.append(
+                    {"key": fld.key, "label": fld.label_kn if language == "kn" else fld.label}
+                )
+
+        if not extra_details and reason and not missing_questions:
             check_system = (
-                "You are an assistant helping draft a formal Mangaluru City Corporation (MCC) application letter. "
-                "Check if essential service-specific facts are missing from the user's reason (e.g., for birth certificate: "
-                "date of birth, place of birth, parents' names; for death certificate: deceased name, date of death, place of death; "
-                "for property tax: property/assessment/SAS number, ward; for trade licence: business name, shop address). "
-                "Return JSON: {\"needs_info\": true/false, \"questions\": [{\"key\": \"snake_case\", \"label\": \"Short question\"}]}. "
-                "Ask at most 4 concise questions, and only if truly missing."
+                "You are an assistant helping draft a formal Mangaluru City Corporation (MCC) "
+                "application letter. Check if essential service-specific facts are missing from "
+                "the user's reason. Return JSON matching LetterInfoCheck with at most 4 concise "
+                "questions, and only if truly missing."
             )
-            check_prompt = f"Service: {service_key}\nReason: {reason}\nLanguage: {language}"
+            check_prompt = (
+                f"Service: {service_key}\nReason: {reason}\nLanguage: {language}"
+            )
             try:
-                check_res = app.state.llm.llm_json(check_prompt, check_system)
-                questions = check_res.get("questions") or []
-                if check_res.get("needs_info") and isinstance(questions, list) and len(questions) > 0:
-                    return {"status": "needs_info", "questions": questions[:4]}
+                check_res = app.state.llm.llm_json(
+                    check_prompt, LetterInfoCheck, check_system
+                )
+                if check_res.needs_info and check_res.questions:
+                    return {
+                        "status": "needs_info",
+                        "questions": [q.model_dump() for q in check_res.questions[:4]],
+                    }
             except Exception:
-                pass  # Fall through to direct generation if check fails
+                pass
 
-        extra_lines = "\n".join(f"{k.replace('_', ' ').title()}: {v}" for k, v in extra_details.items() if str(v).strip())
-        if language == "kn":
-            dept_map_kn = {
-                "birth_certificate": "ಜನನ ಮತ್ತು ಮರಣ ನೋಂದಣಾಧಿಕಾರಿಗಳು, ಆರೋಗ್ಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
-                "death_certificate": "ಜನನ ಮತ್ತು ಮರಣ ನೋಂದಣಾಧಿಕಾರಿಗಳು, ಆರೋಗ್ಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
-                "property_tax": "ಕಂದಾಯ ಅಧಿಕಾರಿಗಳು, ಕಂದಾಯ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
-                "trade_licence": "ಆರೋಗ್ಯ ಅಧಿಕಾರಿಗಳು / ವ್ಯಾಪಾರ ಪರವಾನಗಿ ವಿಭಾಗ, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
-            }
-            to_addr = dept_map_kn.get(
-                service_key,
-                "ಆಯುಕ್ತರು, ಮಂಗಳೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ, ಲಾಲ್‌ಬಾಗ್, ಮಂಗಳೂರು - 575003",
-            )
-            lang_note = (
-                "Write 100% of the letter in pure Kannada script ONLY. "
-                "Every single word, heading, name, address, date, number/label, and signature MUST be in Kannada script "
-                "(ಇಂದ, ದಿನಾಂಕ, ಗೆ, ವಿಷಯ, ಮಾನ್ಯರೇ, ವಂದನೆಗಳು, ಇಂತಿ ತಮ್ಮ ವಿಶ್ವಾಸಿ). "
-                "Transliterate any English names, places, or terms into Kannada script. "
-                "Output ZERO English/Latin characters."
-            )
-            prompt = (
-                f"ಅರ್ಜಿದಾರರ ಹೆಸರು: {full_name}\n"
-                f"ವಿಳಾಸ: {address}\n"
-                f"ದೂರವಾಣಿ: {phone or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
-                f"ಇಮೇಲ್: {email or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
-                f"ಗೆ (ವಿಳಾಸ): {to_addr}\n"
-                f"ಸೇವೆ: {service_key}\n"
-                f"ಕಾರಣ / ವಿವರಗಳು: {reason}\n"
-                + (f"ಹೆಚ್ಚುವರಿ ವಿವರಗಳು:\n{extra_lines}\n" if extra_lines else "")
-            )
-        else:
-            lang_note = "Write the letter in formal English."
-            prompt = (
-                f"Applicant Name: {full_name}\n"
-                f"Applicant Address: {address}\n"
-                f"Phone: {phone or 'N/A'}\n"
-                f"Email: {email or 'N/A'}\n"
-                f"To Address: {to_addr}\n"
-                f"Service: {service_key.replace('_', ' ').title()}\n"
-                f"Reason / Details: {reason}\n"
-                + (f"Additional Details:\n{extra_lines}\n" if extra_lines else "")
-            )
-        system = (
-            "You are a formal civic correspondence assistant for Mangaluru City Corporation (MCC). "
-            "Output ONLY the formatted application letter with From address, Date, To address, Subject, "
-            "Respected Sir/Madam, clear body paragraphs incorporating all provided details, Thanking you, and Yours faithfully with signature block. "
-            f"{lang_note}"
+        if not reason and missing_questions:
+            return {"status": "needs_info", "questions": missing_questions[:6]}
+
+        extra_lines = "\n".join(
+            f"{k.replace('_', ' ').title()}: {v}"
+            for k, v in extra_details.items()
         )
-        try:
-            letter_text = app.state.llm.llm_text(prompt, system)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Could not generate letter right now. Please try again in a moment.",
-            ) from exc
-        return {"status": "done", "letter_text": letter_text.strip()}
+        deterministic_text = format_letter_text_deterministic(
+            full_name=full_name,
+            address=address,
+            phone=phone,
+            email=email,
+            place=place,
+            letter_date=letter_date,
+            service_key=service_key,
+            reason=reason,
+            extra_details=extra_details,
+            language=language,
+        )
+
+        letter_text = deterministic_text
+        if body.use_ai_polish and settings.llm_provider != "fake":
+            if language == "kn":
+                lang_note = (
+                    "Write 100% of the letter in pure Kannada script ONLY. "
+                    "Every single word, heading (ಇಂದ, ದಿನಾಂಕ, ಸ್ಥಳ, ಗೆ, ವಿಷಯ, ಮಾನ್ಯರೇ, ಲಗತ್ತುಗಳು, ವಂದನೆಗಳು, ಇಂತಿ ತಮ್ಮ ವಿಶ್ವಾಸಿ), "
+                    "name, address, and signature MUST be in Kannada script. "
+                    "Transliterate any English names, places, or terms into Kannada script. "
+                    "Output ZERO English/Latin characters."
+                )
+                prompt = (
+                    f"ಅರ್ಜಿದಾರರ ಹೆಸರು: {full_name}\n"
+                    f"ವಿಳಾಸ: {address}\n"
+                    f"ದೂರವಾಣಿ: {phone or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
+                    f"ಇ-ಮೇಲ್: {email or 'ಲಭ್ಯವಿಲ್ಲ'}\n"
+                    f"ಸ್ಥಳ: {place}\n"
+                    f"ದಿನಾಂಕ: {letter_date}\n"
+                    f"ಗೆ (ವಿಳಾಸ): {to_addr}\n"
+                    f"ಸೇವೆ: {service_key}\n"
+                    f"ಕಾರಣ / ವಿವರಗಳು: {reason}\n"
+                    + (f"ಹೆಚ್ಚುವರಿ ವಿವರಗಳು:\n{extra_lines}\n" if extra_lines else "")
+                )
+            else:
+                lang_note = "Write the letter in formal English."
+                prompt = (
+                    f"Applicant Name: {full_name}\n"
+                    f"Applicant Address: {address}\n"
+                    f"Phone: {phone or 'N/A'}\n"
+                    f"Email: {email or 'N/A'}\n"
+                    f"Place: {place}\n"
+                    f"Date: {letter_date}\n"
+                    f"To Address: {to_addr}\n"
+                    f"Service: {service_key.replace('_', ' ').title()}\n"
+                    f"Reason / Details: {reason}\n"
+                    + (f"Additional Details:\n{extra_lines}\n" if extra_lines else "")
+                )
+            system = (
+                "You are a formal civic correspondence assistant for Mangaluru City Corporation "
+                "(MCC). Output ONLY the formatted application letter with From address, Date, "
+                "Place, To address, Subject, Respected Sir/Madam, clear body paragraphs "
+                "incorporating ALL provided facts accurately, Enclosures list, Thanking you, "
+                "and Yours faithfully with signature block. NEVER insert bracketed placeholders "
+                "like [Date] or [Insert Name] or invent facts. "
+                f"{lang_note}"
+            )
+            try:
+                ai_out = app.state.llm.llm_text(prompt, system).strip()
+                # Reject AI output if it leaves bracketed placeholders
+                placeholder_re = r"\[(?:insert|your|date|name|address|enter)[^\]]*\]"
+                if ai_out and not re.search(placeholder_re, ai_out, re.I):
+                    letter_text = ai_out
+            except Exception:
+                pass
+
+        return {
+            "status": "done",
+            "letter_text": letter_text,
+            "template_ref": spec.template_ref,
+            "recipient": to_addr,
+            "enclosures": list(spec.enclosures),
+        }
+
+    @app.post("/letter/pdf")
+    def download_letter_pdf(body: LetterRequest) -> Response:
+        """Render the MCC application letter onto verified draft paper as a PDF."""
+        pdf_bytes, filename = generate_letter_pdf(
+            full_name=body.full_name.strip(),
+            address=body.address.strip(),
+            phone=body.phone.strip(),
+            email=body.email.strip(),
+            place=body.place.strip() or "Mangaluru",
+            letter_date=body.letter_date.strip(),
+            service_key=body.service_key.strip() or "general",
+            reason=body.reason.strip(),
+            extra_details=body.extra_details,
+            letter_text=body.letter_text.strip(),
+            language="kn" if body.language.strip() == "kn" else "en",
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @app.post("/voice/transcribe")
     def voice_transcribe(body: VoiceChatRequest) -> dict[str, str]:
