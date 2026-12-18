@@ -66,7 +66,10 @@ export function LetterGeneratorModal({
   const [serviceKey, setServiceKey] = useState(
     initialServiceKey || services[0]?.key || "birth_certificate"
   );
+<<<<<<< HEAD
   const [letterLang, setLetterLang] = useState<"en" | "kn">("en");
+=======
+>>>>>>> 563fcfd4930922cc227bea76b07456cbd2b7abd5
   const [reason, setReason] = useState("");
   const [questions, setQuestions] = useState<LetterQuestion[]>([]);
   const [extraDetails, setExtraDetails] = useState<Record<string, string>>({});
@@ -144,7 +147,11 @@ export function LetterGeneratorModal({
         letter_date: formatDateForLetter(letterDate),
         service_key: serviceKey,
         reason: reason.trim(),
+<<<<<<< HEAD
         language: letterLang,
+=======
+        language: lang,
+>>>>>>> 563fcfd4930922cc227bea76b07456cbd2b7abd5
         extra_details: extraDetails,
       });
       if (resp.status === "needs_info" && resp.questions?.length) {
@@ -189,6 +196,8 @@ export function LetterGeneratorModal({
       setDownloadingPdf(false);
     }
   }
+73
+ 
 
   return (
     <div
@@ -354,6 +363,7 @@ export function LetterGeneratorModal({
                 ) : null}
 
                 <div>
+<<<<<<< HEAD
                   <label htmlFor="lt-lang" className="mb-1 block text-xs font-medium text-ink">
                     {isKn ? "ಪತ್ರದ ಭಾಷೆ" : "Letter Language"}
                   </label>
@@ -368,6 +378,8 @@ export function LetterGeneratorModal({
                   </select>
                 </div>
                 <div>
+=======
+>>>>>>> 563fcfd4930922cc227bea76b07456cbd2b7abd5
                   <label htmlFor="lt-reason" className="mb-1 block text-xs font-medium text-ink">
                     {isKn ? "ಹೆಚ್ಚುವರಿ ವಿವರಗಳು / ಕಾರಣ" : "Additional Reason / Context"}
                   </label>
